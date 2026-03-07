@@ -4,3 +4,4 @@ numpy
 shapely
 scipy
 pillow
+matplotlib
