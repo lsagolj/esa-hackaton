@@ -513,6 +513,19 @@ html, body {
   margin-top: 4px;
 }
 
+.ml-badge {
+  padding: 4px 10px;
+  background: rgba(255, 190, 0, 0.15);
+  border: 1px solid rgba(255, 190, 0, 0.4);
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffbe00;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
 /* Utility */
 .hidden { display: none !important; }
 

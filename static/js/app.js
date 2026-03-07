@@ -237,13 +237,31 @@ async function loadLayerData(key, dateStr) {
   const url = `/api/heatmap/${state.country.code}/${key}` + (dateStr ? `?date=${dateStr}` : '');
   setLoading(`Loading ${LAYER_META[key].label}…`);
   try {
-    const data = await apiGet(url);
+    const resp = await fetch(url);
+    const data = await resp.json();
+
+    if (data.error === 'ml_not_trained') {
+      setLoading('');
+      showMlNotice(data.message);
+      return;
+    }
+
     state.layerData[key] = data;
     renderLayer(key, data);
     if (key === state.activeLayer) updateSidebarInfo(key, data);
   } catch (e) {
     console.error(`Layer ${key} error`, e);
   }
+}
+
+function showMlNotice(msg) {
+  // Replace the loading bar with a one-time warning in the header
+  const bar = document.getElementById('loading-bar');
+  bar.classList.remove('hidden');
+  document.getElementById('loading-text').textContent =
+    'ML models not trained — run: python train.py';
+  // Auto-hide after 6 seconds
+  setTimeout(() => bar.classList.add('hidden'), 6000);
 }
 
 function renderLayer(key, data) {
@@ -307,6 +325,9 @@ function updateSidebarInfo(key, data) {
   document.getElementById('info-sources').innerHTML =
     (data.sources || []).map(s => `<span>${s}</span>`).join('');
   document.getElementById('info-desc').textContent = data.description || '';
+
+  // Show/hide ML badge depending on whether this is a model forecast
+  document.getElementById('ml-badge').classList.toggle('hidden', !data.ml_forecast);
 }
 
 // ===== Timeline =====
