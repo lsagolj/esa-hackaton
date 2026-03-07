@@ -104,6 +104,29 @@ _eurostat_cache = {}    # { dataset_key: raw json }
 _nuts_centroid_cache = {}  # { geo_code: (lat, lon) or None }
 _land_price_cache = {}  # { "CODE_YEAR": result }
 
+# Persistent SoilGrids cache — survives server restarts
+_SOIL_CACHE_PATH = os.path.join(MODELS_DIR, "soilgrids_cache.json")
+_soilgrids_cache: dict = {}   # { "lat,lon": {props} or null }
+
+def _load_soil_cache():
+    global _soilgrids_cache
+    try:
+        if os.path.exists(_SOIL_CACHE_PATH):
+            with open(_SOIL_CACHE_PATH) as f:
+                _soilgrids_cache = json.load(f)
+    except Exception:
+        _soilgrids_cache = {}
+
+def _save_soil_cache():
+    try:
+        os.makedirs(MODELS_DIR, exist_ok=True)
+        with open(_SOIL_CACHE_PATH, "w") as f:
+            json.dump(_soilgrids_cache, f)
+    except Exception:
+        pass
+
+_load_soil_cache()
+
 EUROSTAT_API = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data"
 
 # ISO-3166 alpha-2 → Eurostat geo prefix (differ for UK and Greece)
@@ -410,16 +433,39 @@ def fetch_openmeteo_aq(lats, lons):
 
 
 def fetch_soilgrids(lat, lon):
+    import time as _time
+    key = f"{round(lat, 4)},{round(lon, 4)}"
+
+    # Return cached result immediately (None means confirmed no-data, not a miss)
+    if key in _soilgrids_cache:
+        return _soilgrids_cache[key]
+
     params = {"lon": round(lon, 4), "lat": round(lat, 4),
               "property": ["phh2o", "soc", "nitrogen"],
               "depth": "0-5cm", "value": "mean"}
-    try:
-        r = requests.get("https://rest.isric.org/soilgrids/v2.0/properties/query",
-                         params=params, timeout=15)
-        if r.status_code == 200:
-            return r.json()
-    except Exception as e:
-        print(f"SoilGrids error ({lat},{lon}): {e}")
+
+    for attempt in range(3):
+        try:
+            r = requests.get("https://rest.isric.org/soilgrids/v2.0/properties/query",
+                             params=params, timeout=30)
+            if r.status_code == 200:
+                result = r.json()
+                _soilgrids_cache[key] = result
+                _save_soil_cache()
+                return result
+            # Non-200 — cache as None so we don't retry forever
+            _soilgrids_cache[key] = None
+            _save_soil_cache()
+            return None
+        except Exception as e:
+            wait = 2 ** attempt  # 1s, 2s, 4s
+            print(f"SoilGrids error ({lat},{lon}) attempt {attempt+1}/3: {e} — retrying in {wait}s")
+            if attempt < 2:
+                _time.sleep(wait)
+
+    # All retries exhausted — cache None to avoid hammering a slow endpoint
+    _soilgrids_cache[key] = None
+    _save_soil_cache()
     return None
 
 
