@@ -1,0 +1,1468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESA Agriculture Advisor — Satellite Intelligence for European Farming</title>
+  <style>
+    /* ─── Reset & Base ─────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:        #070b14;
+      --bg2:       #0d1220;
+      --accent:    #00b4d8;
+      --accent2:   #0077a8;
+      --green:     #22c55e;
+      --amber:     #f59e0b;
+      --red:       #ef4444;
+      --text:      #e2e8f0;
+      --muted:     #94a3b8;
+      --card:      rgba(255,255,255,0.04);
+      --border:    rgba(255,255,255,0.07);
+      --glow:      0 0 40px rgba(0,180,216,0.15);
+    }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+    a { color: var(--accent); text-decoration: none; }
+
+    /* ─── Stars Background ─────────────────────────────────────────── */
+    #stars-canvas {
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 0; opacity: 0.5;
+    }
+
+    /* ─── Scroll Animations ────────────────────────────────────────── */
+    .reveal {
+      opacity: 0;
+      transform: translateY(40px);
+      transition: opacity 0.7s ease, transform 0.7s ease;
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .reveal-left  { opacity: 0; transform: translateX(-50px); transition: opacity 0.7s ease, transform 0.7s ease; }
+    .reveal-right { opacity: 0; transform: translateX( 50px); transition: opacity 0.7s ease, transform 0.7s ease; }
+    .reveal-left.visible, .reveal-right.visible { opacity: 1; transform: translateX(0); }
+    .delay-1 { transition-delay: 0.1s; }
+    .delay-2 { transition-delay: 0.2s; }
+    .delay-3 { transition-delay: 0.3s; }
+    .delay-4 { transition-delay: 0.4s; }
+    .delay-5 { transition-delay: 0.5s; }
+
+    /* ─── Layout Helpers ───────────────────────────────────────────── */
+    .container { max-width: 1100px; margin: 0 auto; padding: 0 24px; position: relative; z-index: 1; }
+    .section { padding: 120px 0; }
+    .section-label {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 16px;
+      padding: 4px 12px;
+      border: 1px solid rgba(0,180,216,0.3);
+      border-radius: 20px;
+      background: rgba(0,180,216,0.06);
+    }
+    h2.section-title {
+      font-size: clamp(2rem, 4vw, 3rem);
+      font-weight: 800;
+      line-height: 1.15;
+      margin-bottom: 20px;
+      letter-spacing: -0.5px;
+    }
+    p.section-sub {
+      font-size: 1.1rem;
+      color: var(--muted);
+      max-width: 620px;
+      line-height: 1.8;
+    }
+    .divider {
+      width: 60px; height: 3px;
+      background: linear-gradient(90deg, var(--accent), transparent);
+      margin: 20px 0 40px;
+      border-radius: 2px;
+    }
+
+    /* ─── NAV ──────────────────────────────────────────────────────── */
+    nav {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      padding: 18px 32px;
+      display: flex; align-items: center; justify-content: space-between;
+      background: rgba(7,11,20,0.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      transition: background 0.3s;
+    }
+    .nav-logo {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 1rem; font-weight: 700; color: var(--text);
+    }
+    .nav-logo svg { flex-shrink: 0; }
+    .nav-links { display: flex; gap: 32px; }
+    .nav-links a {
+      font-size: 0.85rem; color: var(--muted);
+      transition: color 0.2s;
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-cta {
+      background: var(--accent); color: #fff !important;
+      padding: 8px 20px; border-radius: 8px;
+      font-weight: 600 !important; font-size: 0.85rem !important;
+      transition: background 0.2s, transform 0.15s !important;
+    }
+    .nav-cta:hover { background: var(--accent2) !important; transform: translateY(-1px); }
+
+    /* ─── HERO ─────────────────────────────────────────────────────── */
+    #hero {
+      min-height: 100vh;
+      display: flex; align-items: center;
+      padding-top: 80px;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 80px;
+      align-items: center;
+    }
+    .hero-eyebrow {
+      font-size: 11px; font-weight: 700; letter-spacing: 3px;
+      text-transform: uppercase; color: var(--accent);
+      margin-bottom: 20px;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .hero-eyebrow::before {
+      content: '';
+      display: inline-block; width: 32px; height: 1px;
+      background: var(--accent);
+    }
+    h1 {
+      font-size: clamp(2.4rem, 5vw, 3.8rem);
+      font-weight: 900;
+      line-height: 1.08;
+      letter-spacing: -1.5px;
+      margin-bottom: 28px;
+    }
+    h1 .highlight {
+      background: linear-gradient(135deg, #00b4d8 0%, #22c55e 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .hero-desc {
+      font-size: 1.1rem; color: var(--muted);
+      max-width: 520px; line-height: 1.8;
+      margin-bottom: 40px;
+    }
+    .hero-actions { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+    .btn-primary {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--accent); color: #fff;
+      padding: 14px 28px; border-radius: 10px;
+      font-weight: 700; font-size: 0.95rem;
+      transition: all 0.2s; border: none; cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--accent2); transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,180,216,0.35); }
+    .btn-secondary {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: transparent; color: var(--text);
+      padding: 14px 28px; border-radius: 10px;
+      font-weight: 600; font-size: 0.95rem;
+      border: 1px solid var(--border);
+      transition: all 0.2s; cursor: pointer;
+    }
+    .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+    .hero-stats {
+      display: flex; gap: 32px; margin-top: 52px;
+      padding-top: 36px;
+      border-top: 1px solid var(--border);
+    }
+    .hero-stat .num {
+      font-size: 1.8rem; font-weight: 800; color: var(--text);
+      letter-spacing: -0.5px;
+    }
+    .hero-stat .num span { color: var(--accent); }
+    .hero-stat .lbl { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+
+    /* ─── Satellite SVG Animation ──────────────────────────────────── */
+    .hero-visual {
+      position: relative;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .orbit-container {
+      width: 420px; height: 420px;
+      position: relative;
+    }
+    .orbit-ring {
+      position: absolute; border-radius: 50%;
+      border: 1px solid rgba(0,180,216,0.2);
+    }
+    .orbit-ring-1 { width: 100%; height: 100%; top: 0; left: 0; }
+    .orbit-ring-2 { width: 72%; height: 72%; top: 14%; left: 14%;
+      border-color: rgba(0,180,216,0.12); }
+    .orbit-ring-3 { width: 44%; height: 44%; top: 28%; left: 28%;
+      border-color: rgba(0,180,216,0.08); }
+
+    .globe-wrap {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 180px; height: 180px;
+    }
+    .globe-bg {
+      width: 100%; height: 100%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #1a3a4a, #0a1520);
+      box-shadow: 0 0 60px rgba(0,180,216,0.2), inset 0 0 40px rgba(0,180,216,0.05);
+      overflow: hidden;
+      position: relative;
+    }
+    .globe-lines {
+      position: absolute; inset: 0;
+      background-image:
+        repeating-linear-gradient(0deg, transparent, transparent 18px, rgba(0,180,216,0.08) 18px, rgba(0,180,216,0.08) 19px),
+        repeating-linear-gradient(90deg, transparent, transparent 18px, rgba(0,180,216,0.08) 18px, rgba(0,180,216,0.08) 19px);
+    }
+    .globe-shimmer {
+      position: absolute; top: -30%; left: -30%;
+      width: 80%; height: 80%;
+      background: radial-gradient(circle, rgba(0,180,216,0.15), transparent 70%);
+      border-radius: 50%;
+    }
+    /* Heatmap patch on globe */
+    .globe-heat {
+      position: absolute; bottom: 22%; left: 20%;
+      width: 55%; height: 35%;
+      border-radius: 40%;
+      background: linear-gradient(135deg,
+        rgba(34,197,94,0.6),
+        rgba(0,180,216,0.4),
+        rgba(245,158,11,0.5));
+      filter: blur(6px);
+      opacity: 0.7;
+    }
+
+    /* Satellite dot on outer orbit */
+    .sat-dot {
+      position: absolute;
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent), 0 0 4px #fff;
+      top: -5px; left: calc(50% - 5px);
+      transform-origin: center 210px;
+      animation: orbit-spin 8s linear infinite;
+    }
+    .sat-dot::after {
+      content: '';
+      position: absolute; left: 50%; top: 50%;
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: #fff;
+      transform: translate(-50%,-50%);
+    }
+    .sat-dot-2 {
+      width: 7px; height: 7px;
+      top: -3.5px; left: calc(50% - 3.5px);
+      transform-origin: center 152px;
+      background: rgba(34,197,94,0.9);
+      box-shadow: 0 0 10px rgba(34,197,94,0.8);
+      animation: orbit-spin 5.5s linear infinite reverse;
+    }
+    @keyframes orbit-spin {
+      from { transform: rotate(0deg) translateX(0); }
+      to   { transform: rotate(360deg) translateX(0); }
+    }
+    /* Data beam lines */
+    .beam {
+      position: absolute;
+      width: 1px;
+      background: linear-gradient(to bottom, var(--accent), transparent);
+      animation: beam-pulse 3s ease-in-out infinite;
+      transform-origin: top center;
+    }
+    @keyframes beam-pulse {
+      0%, 100% { opacity: 0; }
+      30%, 70%  { opacity: 0.5; }
+    }
+
+    /* Data chips floating around globe */
+    .data-chip {
+      position: absolute;
+      background: rgba(13,18,32,0.9);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      backdrop-filter: blur(4px);
+      animation: float-chip 4s ease-in-out infinite;
+    }
+    .data-chip .dot {
+      display: inline-block; width: 7px; height: 7px;
+      border-radius: 50%; margin-right: 6px; vertical-align: middle;
+    }
+    .chip-1 { top:  5%; right: -5%; animation-delay: 0s; }
+    .chip-2 { bottom: 18%; right: -8%; animation-delay: 0.8s; }
+    .chip-3 { bottom:  8%; left:  -8%; animation-delay: 1.6s; }
+    .chip-4 { top: 20%; left:  -5%; animation-delay: 2.4s; }
+    @keyframes float-chip {
+      0%, 100% { transform: translateY(0); }
+      50%       { transform: translateY(-6px); }
+    }
+
+    /* ─── PROBLEM SECTION ──────────────────────────────────────────── */
+    #problem { background: var(--bg2); }
+    .problem-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 60px;
+      align-items: center;
+    }
+    .stat-cards {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+      transition: border-color 0.3s, transform 0.3s;
+    }
+    .stat-card:hover { border-color: rgba(0,180,216,0.3); transform: translateY(-4px); }
+    .stat-card .big-num {
+      font-size: 2.6rem;
+      font-weight: 900;
+      letter-spacing: -1px;
+      background: linear-gradient(135deg, var(--accent), #22c55e);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .stat-card .lbl {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 4px;
+      line-height: 1.5;
+    }
+    .stat-card.accent-red .big-num  { background: linear-gradient(135deg, #ef4444, #f97316); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+    .stat-card.accent-amb .big-num  { background: linear-gradient(135deg, #f59e0b, #fcd34d); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+    .stat-card.span-2 { grid-column: span 2; }
+
+    /* ─── WHAT Section ─────────────────────────────────────────────── */
+    .feature-list { display: grid; gap: 20px; margin-top: 50px; }
+    .feature-item {
+      display: grid;
+      grid-template-columns: 56px 1fr;
+      gap: 20px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      transition: border-color 0.3s, transform 0.25s;
+      cursor: default;
+    }
+    .feature-item:hover {
+      border-color: rgba(0,180,216,0.25);
+      transform: translateX(6px);
+    }
+    .feature-icon {
+      width: 56px; height: 56px;
+      border-radius: 14px;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+      font-size: 24px;
+    }
+    .fi-atm  { background: rgba(0,180,216,0.12); }
+    .fi-env  { background: rgba(34,197,94,0.12); }
+    .fi-soil { background: rgba(180,120,60,0.15); }
+    .fi-price{ background: rgba(245,158,11,0.12); }
+    .feature-text h3 {
+      font-size: 1rem; font-weight: 700; margin-bottom: 4px;
+    }
+    .feature-text p { font-size: 0.88rem; color: var(--muted); line-height: 1.6; }
+    .feature-tags {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+    }
+    .feature-tags span {
+      font-size: 10px; font-weight: 600; letter-spacing: 0.5px;
+      padding: 3px 8px; border-radius: 4px;
+      background: rgba(0,180,216,0.1); color: var(--accent);
+      border: 1px solid rgba(0,180,216,0.15);
+    }
+
+    /* Map mockup */
+    .map-mockup {
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 80px rgba(0,0,0,0.5);
+      position: relative;
+    }
+    .map-header {
+      background: rgba(13,18,32,0.95);
+      padding: 12px 16px;
+      display: flex; align-items: center; gap: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .map-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .map-dot-r { background: #ff5f57; }
+    .map-dot-y { background: #febc2e; }
+    .map-dot-g { background: #28c840; }
+    .map-title-bar {
+      flex: 1; text-align: center;
+      font-size: 11px; color: var(--muted); font-weight: 500;
+    }
+    .map-body {
+      width: 100%;
+      background: #101828;
+      position: relative;
+      aspect-ratio: 4/3;
+      overflow: hidden;
+    }
+    /* Animated heatmap gradient */
+    .heatmap-anim {
+      position: absolute; inset: 0;
+      background:
+        radial-gradient(ellipse 60% 40% at 55% 45%, rgba(34,197,94,0.55) 0%, transparent 70%),
+        radial-gradient(ellipse 40% 50% at 30% 55%, rgba(0,180,216,0.45) 0%, transparent 65%),
+        radial-gradient(ellipse 35% 30% at 70% 65%, rgba(245,158,11,0.5) 0%, transparent 60%),
+        radial-gradient(ellipse 25% 25% at 40% 30%, rgba(239,68,68,0.35) 0%, transparent 55%);
+      animation: heatmap-shift 6s ease-in-out infinite alternate;
+      opacity: 0.75;
+    }
+    @keyframes heatmap-shift {
+      0%   { filter: hue-rotate(0deg) blur(18px); }
+      100% { filter: hue-rotate(15deg) blur(22px); }
+    }
+    .map-grid-overlay {
+      position: absolute; inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    .map-country-border {
+      position: absolute; inset: 8%;
+      border: 1.5px solid rgba(255,255,255,0.2);
+      border-radius: 40% 50% 45% 55% / 50% 40% 60% 45%;
+    }
+    .map-sidebar-mock {
+      position: absolute; right: 0; top: 0; bottom: 0;
+      width: 120px;
+      background: rgba(7,11,20,0.85);
+      border-left: 1px solid var(--border);
+      backdrop-filter: blur(4px);
+      padding: 14px 12px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .mock-legend-title {
+      font-size: 9px; font-weight: 700; letter-spacing: 1px;
+      text-transform: uppercase; color: var(--muted);
+    }
+    .mock-legend-bar {
+      height: 6px; border-radius: 3px;
+      background: linear-gradient(90deg, #4a1942, #166534, #22c55e);
+    }
+    .mock-legend-labels {
+      display: flex; justify-content: space-between;
+      font-size: 8px; color: var(--muted); margin-top: 2px;
+    }
+    .mock-layer-btn {
+      background: rgba(0,180,216,0.15);
+      border: 1px solid rgba(0,180,216,0.3);
+      border-radius: 6px; padding: 6px 8px;
+      font-size: 9px; color: var(--accent); font-weight: 600;
+      cursor: default;
+    }
+    .mock-layer-btn.inactive {
+      background: transparent; border-color: var(--border);
+      color: var(--muted);
+    }
+    .mock-score-circle {
+      width: 48px; height: 48px;
+      border-radius: 50%;
+      border: 2px solid var(--green);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      margin: 0 auto;
+    }
+    .mock-score-num { font-size: 14px; font-weight: 800; color: var(--green); line-height: 1; }
+    .mock-score-den { font-size: 8px; color: var(--muted); }
+    .map-timeline {
+      position: absolute; bottom: 0; left: 0; right: 120px;
+      padding: 10px 16px;
+      background: rgba(7,11,20,0.9);
+      border-top: 1px solid var(--border);
+      display: flex; align-items: center; gap: 10px;
+    }
+    .timeline-track {
+      flex: 1; height: 3px;
+      background: var(--border); border-radius: 2px;
+      position: relative;
+    }
+    .timeline-fill {
+      position: absolute; left: 0; top: 0;
+      width: 40%; height: 100%;
+      background: var(--accent); border-radius: 2px;
+    }
+    .timeline-thumb {
+      position: absolute; left: 40%; top: 50%;
+      width: 10px; height: 10px;
+      border-radius: 50%; background: var(--accent);
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 6px var(--accent);
+    }
+    .tl-label { font-size: 9px; color: var(--muted); white-space: nowrap; }
+
+    /* ─── FOR WHOM ─────────────────────────────────────────────────── */
+    #whom { background: var(--bg2); }
+    .audience-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+      margin-top: 50px;
+    }
+    .audience-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px 26px;
+      transition: all 0.3s;
+      position: relative;
+      overflow: hidden;
+    }
+    .audience-card::before {
+      content: '';
+      position: absolute; top: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, var(--accent), var(--green));
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    .audience-card:hover {
+      border-color: rgba(0,180,216,0.2);
+      transform: translateY(-6px);
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    }
+    .audience-card:hover::before { opacity: 1; }
+    .audience-emoji { font-size: 2.4rem; margin-bottom: 16px; }
+    .audience-card h3 { font-size: 1rem; font-weight: 700; margin-bottom: 10px; }
+    .audience-card p  { font-size: 0.85rem; color: var(--muted); line-height: 1.7; }
+    .audience-card .value-tag {
+      display: inline-block; margin-top: 16px;
+      font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
+      padding: 4px 10px; border-radius: 6px;
+      background: rgba(0,180,216,0.1);
+      color: var(--accent);
+      border: 1px solid rgba(0,180,216,0.15);
+    }
+
+    /* ─── HOW IT WORKS ─────────────────────────────────────────────── */
+    .pipeline {
+      margin-top: 60px;
+      position: relative;
+    }
+    .pipeline::before {
+      content: '';
+      position: absolute; top: 36px; left: 35px;
+      width: 2px; bottom: 36px;
+      background: linear-gradient(to bottom, var(--accent), transparent);
+    }
+    .pipeline-step {
+      display: grid;
+      grid-template-columns: 72px 1fr;
+      gap: 24px;
+      margin-bottom: 36px;
+      position: relative;
+    }
+    .step-number {
+      width: 72px; height: 72px;
+      border-radius: 50%;
+      border: 2px solid rgba(0,180,216,0.3);
+      background: rgba(0,180,216,0.08);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.3rem; font-weight: 900; color: var(--accent);
+      flex-shrink: 0;
+      position: relative; z-index: 1;
+      transition: all 0.3s;
+    }
+    .pipeline-step:hover .step-number {
+      border-color: var(--accent);
+      background: rgba(0,180,216,0.15);
+      box-shadow: 0 0 20px rgba(0,180,216,0.2);
+    }
+    .step-content {
+      padding-top: 14px;
+    }
+    .step-content h3 { font-size: 1rem; font-weight: 700; margin-bottom: 6px; }
+    .step-content p  { font-size: 0.88rem; color: var(--muted); line-height: 1.7; max-width: 560px; }
+    .step-badges {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+    }
+    .step-badge {
+      font-size: 10px; font-weight: 600;
+      padding: 3px 9px; border-radius: 5px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      background: rgba(255,255,255,0.03);
+    }
+
+    /* ─── DATA SOURCES ─────────────────────────────────────────────── */
+    #data { background: var(--bg2); }
+    .sources-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+      margin-top: 50px;
+    }
+    .source-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+      transition: all 0.3s;
+    }
+    .source-card:hover {
+      border-color: rgba(0,180,216,0.25);
+      transform: translateY(-4px);
+    }
+    .source-logo {
+      width: 44px; height: 44px;
+      border-radius: 12px;
+      background: rgba(0,180,216,0.1);
+      display: flex; align-items: center; justify-content: center;
+      margin-bottom: 16px;
+      font-size: 20px;
+    }
+    .source-card h3 { font-size: 0.95rem; font-weight: 700; margin-bottom: 6px; }
+    .source-card p  { font-size: 0.82rem; color: var(--muted); line-height: 1.65; }
+    .source-card .free-tag {
+      display: inline-block; margin-top: 12px;
+      font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
+      padding: 3px 9px; border-radius: 5px;
+      background: rgba(34,197,94,0.1);
+      color: var(--green);
+      border: 1px solid rgba(34,197,94,0.2);
+    }
+    .source-card .detail {
+      font-size: 10px; font-weight: 600; letter-spacing: 0.5px;
+      padding: 3px 9px; border-radius: 5px;
+      background: rgba(0,180,216,0.08);
+      color: var(--accent);
+      border: 1px solid rgba(0,180,216,0.15);
+      margin-top: 12px; margin-left: 6px;
+      display: inline-block;
+    }
+
+    /* ─── ML SECTION ───────────────────────────────────────────────── */
+    .ml-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 60px;
+      align-items: center;
+    }
+    .timeline-viz {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px 28px;
+    }
+    .tl-viz-title { font-size: 11px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); margin-bottom: 24px; }
+    .tl-viz-bar {
+      height: 40px;
+      border-radius: 8px;
+      position: relative;
+      overflow: hidden;
+      margin-bottom: 12px;
+      display: flex;
+    }
+    .tl-seg-past {
+      flex: 25;
+      background: linear-gradient(90deg, rgba(0,119,168,0.5), rgba(0,180,216,0.6));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 700; color: rgba(255,255,255,0.8);
+    }
+    .tl-seg-now {
+      flex: 1;
+      background: rgba(255,255,255,0.2);
+      position: relative;
+    }
+    .tl-seg-now::after {
+      content: '▼ NOW';
+      position: absolute; top: -20px; left: 50%; transform: translateX(-50%);
+      font-size: 8px; color: var(--accent); font-weight: 700; white-space: nowrap;
+    }
+    .tl-seg-future {
+      flex: 25;
+      background: linear-gradient(90deg, rgba(245,158,11,0.3), rgba(239,68,68,0.4));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 700; color: rgba(255,255,255,0.8);
+    }
+    .tl-years {
+      display: flex; justify-content: space-between;
+      font-size: 10px; color: var(--muted); margin-top: 6px;
+    }
+    .ml-equation {
+      background: rgba(0,180,216,0.05);
+      border: 1px solid rgba(0,180,216,0.15);
+      border-radius: 12px;
+      padding: 20px 24px;
+      font-family: 'Courier New', monospace;
+      font-size: 13px;
+      color: var(--accent);
+      margin-top: 24px;
+      line-height: 2;
+    }
+    .ml-equation .comment { color: var(--muted); font-style: italic; font-size: 11px; }
+    .ml-features {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      margin-top: 20px;
+    }
+    .ml-feature {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 0.82rem;
+    }
+    .ml-feature .label { color: var(--accent); font-weight: 700; margin-bottom: 3px; }
+    .ml-feature .desc  { color: var(--muted); font-size: 0.78rem; }
+
+    /* ─── CTA ──────────────────────────────────────────────────────── */
+    #cta {
+      text-align: center;
+      padding: 140px 0;
+      position: relative;
+      overflow: hidden;
+    }
+    .cta-glow {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 600px; height: 400px;
+      background: radial-gradient(ellipse, rgba(0,180,216,0.1) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    #cta h2 {
+      font-size: clamp(2rem, 5vw, 3.5rem);
+      font-weight: 900;
+      letter-spacing: -1px;
+      margin-bottom: 20px;
+    }
+    #cta p {
+      color: var(--muted); font-size: 1.1rem;
+      max-width: 540px; margin: 0 auto 40px;
+      line-height: 1.8;
+    }
+    .cta-actions { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+    .btn-large { padding: 18px 40px; font-size: 1.05rem; border-radius: 12px; }
+    .btn-outline-large {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 18px 40px; font-size: 1.05rem; border-radius: 12px;
+      border: 1px solid var(--border); color: var(--text);
+      font-weight: 600; transition: all 0.2s; background: transparent;
+    }
+    .btn-outline-large:hover { border-color: var(--accent); color: var(--accent); }
+    .cta-note { margin-top: 24px; font-size: 0.82rem; color: var(--muted); }
+    .cta-note a { color: var(--accent); }
+
+    /* ─── FOOTER ───────────────────────────────────────────────────── */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 40px 0;
+      text-align: center;
+    }
+    .footer-logo {
+      display: flex; align-items: center; gap: 10px;
+      justify-content: center; margin-bottom: 16px;
+    }
+    .footer-logo span { font-weight: 700; }
+    footer p { font-size: 0.82rem; color: var(--muted); }
+
+    /* ─── RESPONSIVE ───────────────────────────────────────────────── */
+    @media (max-width: 900px) {
+      .hero-grid, .problem-grid, .ml-grid { grid-template-columns: 1fr; }
+      .hero-visual { display: none; }
+      .audience-grid { grid-template-columns: 1fr 1fr; }
+      .sources-grid  { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 600px) {
+      .audience-grid { grid-template-columns: 1fr; }
+      .sources-grid  { grid-template-columns: 1fr; }
+      .ml-features   { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Stars Canvas -->
+<canvas id="stars-canvas"></canvas>
+
+<!-- ─── NAV ─────────────────────────────────────────────────────── -->
+<nav>
+  <div class="nav-logo">
+    <svg width="28" height="28" viewBox="0 0 48 48" fill="none">
+      <circle cx="24" cy="24" r="21" stroke="#00b4d8" stroke-width="2"/>
+      <ellipse cx="24" cy="24" rx="9" ry="21" stroke="#00b4d8" stroke-width="1.5"/>
+      <line x1="3" y1="24" x2="45" y2="24" stroke="#00b4d8" stroke-width="1.5"/>
+      <circle cx="24" cy="24" r="4" fill="#00b4d8"/>
+    </svg>
+    <span>ESA Agriculture Advisor</span>
+  </div>
+  <div class="nav-links">
+    <a href="#problem">Problem</a>
+    <a href="#what">Solution</a>
+    <a href="#whom">Who</a>
+    <a href="#how">How</a>
+    <a href="#data">Data</a>
+    <a href="#ml">ML</a>
+    <a href="http://127.0.0.1:5000" target="_blank" class="nav-cta">Launch App</a>
+  </div>
+</nav>
+
+<!-- ─── HERO ─────────────────────────────────────────────────────── -->
+<section id="hero">
+  <div class="container">
+    <div class="hero-grid">
+      <div>
+        <div class="hero-eyebrow reveal">ESA Satellite Intelligence</div>
+        <h1 class="reveal delay-1">
+          Turn satellite data into<br>
+          <span class="highlight">farming decisions.</span>
+        </h1>
+        <p class="hero-desc reveal delay-2">
+          One tool. Any European country. Any point in time from 2000 to 2050.
+          Soil quality, climate conditions, vegetation health, and land prices —
+          all fused from real ESA satellite data and rendered on an interactive map.
+        </p>
+        <div class="hero-actions reveal delay-3">
+          <a href="http://127.0.0.1:5000" target="_blank" class="btn-primary btn-large">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            Launch the App
+          </a>
+          <a href="#what" class="btn-secondary">
+            See how it works
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </a>
+        </div>
+        <div class="hero-stats reveal delay-4">
+          <div class="hero-stat">
+            <div class="num"><span class="counter" data-target="43">0</span></div>
+            <div class="lbl">European countries</div>
+          </div>
+          <div class="hero-stat">
+            <div class="num"><span class="counter" data-target="50">0</span> yrs</div>
+            <div class="lbl">Timeline coverage</div>
+          </div>
+          <div class="hero-stat">
+            <div class="num"><span class="counter" data-target="5">0</span></div>
+            <div class="lbl">Data sources fused</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Visual -->
+      <div class="hero-visual reveal-right delay-2">
+        <div class="orbit-container">
+          <div class="orbit-ring orbit-ring-1"></div>
+          <div class="orbit-ring orbit-ring-2"></div>
+          <div class="orbit-ring orbit-ring-3"></div>
+
+          <!-- Satellite dots on orbit rings -->
+          <div style="position:absolute;inset:0;border-radius:50%;">
+            <div class="sat-dot"></div>
+          </div>
+          <div style="position:absolute;top:14%;left:14%;right:14%;bottom:14%;border-radius:50%;">
+            <div class="sat-dot sat-dot-2"></div>
+          </div>
+
+          <div class="globe-wrap">
+            <div class="globe-bg">
+              <div class="globe-lines"></div>
+              <div class="globe-shimmer"></div>
+              <div class="globe-heat"></div>
+            </div>
+          </div>
+
+          <!-- Data chips -->
+          <div class="data-chip chip-1">
+            <span class="dot" style="background:#22c55e;"></span>
+            NDVI: 0.74
+          </div>
+          <div class="data-chip chip-2">
+            <span class="dot" style="background:#00b4d8;"></span>
+            Temp: 22°C
+          </div>
+          <div class="data-chip chip-3">
+            <span class="dot" style="background:#f59e0b;"></span>
+            Soil: 7.2/10
+          </div>
+          <div class="data-chip chip-4">
+            <span class="dot" style="background:#a78bfa;"></span>
+            3,400 €/ha
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─── PROBLEM ───────────────────────────────────────────────────── -->
+<section id="problem" class="section">
+  <div class="container">
+    <div class="problem-grid">
+      <div>
+        <div class="section-label reveal">The Problem</div>
+        <h2 class="section-title reveal delay-1">Agricultural data is<br>broken and scattered.</h2>
+        <div class="divider reveal delay-2"></div>
+        <p class="section-sub reveal delay-2">
+          Making a sound agricultural decision — whether buying land, selecting a crop,
+          or assessing climate risk — requires synthesising data from dozens of sources.
+          Today, that data is locked behind GIS software, academic portals, and paywalls
+          that require specialist expertise to even open.
+        </p>
+        <p class="section-sub reveal delay-3" style="margin-top:16px;">
+          There is no single tool where you can point at a region of Europe and instantly see:
+          <em style="color:var(--text);">how fertile is this soil, what is the climate doing here,
+          how has vegetation trended over twenty years, and what will it look like by 2040?</em>
+        </p>
+        <p class="section-sub reveal delay-4" style="margin-top:16px;">
+          Until now.
+        </p>
+      </div>
+      <div class="stat-cards">
+        <div class="stat-card reveal delay-1">
+          <div class="big-num"><span class="counter" data-target="25">0</span>+</div>
+          <div class="lbl">years of ERA5 climate data — freely accessible but never visualised like this</div>
+        </div>
+        <div class="stat-card accent-red reveal delay-2">
+          <div class="big-num"><span class="counter" data-target="10">0</span>yr</div>
+          <div class="lbl">Average update cycle for traditional soil surveys — far too slow for planning</div>
+        </div>
+        <div class="stat-card accent-amb reveal delay-3">
+          <div class="big-num"><span class="counter" data-target="43">0</span></div>
+          <div class="lbl">European countries with no unified agricultural intelligence platform</div>
+        </div>
+        <div class="stat-card span-2 reveal delay-4">
+          <div class="big-num" style="font-size:2rem;">€ billions</div>
+          <div class="lbl">Lost annually to poor land-use decisions that better soil and climate data would prevent</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─── WHAT ───────────────────────────────────────────────────────── -->
+<section id="what" class="section">
+  <div class="container">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:70px;align-items:start;">
+      <div>
+        <div class="section-label reveal">The Solution</div>
+        <h2 class="section-title reveal delay-1">Four layers of intelligence,<br>rendered on demand.</h2>
+        <div class="divider reveal delay-2"></div>
+        <p class="section-sub reveal delay-2">
+          Select any European country. Choose your analysis layers. Explore a full-screen
+          interactive map with a timeline spanning from January 2000 to December 2050.
+          Every heatmap is generated live from authoritative satellite and reanalysis data.
+        </p>
+        <div class="feature-list">
+          <div class="feature-item reveal delay-2">
+            <div class="feature-icon fi-atm">🌡️</div>
+            <div class="feature-text">
+              <h3>Atmospheric State</h3>
+              <p>Temperature, precipitation, and solar irradiance from 25 years of ERA5 reanalysis — the same dataset used by meteorological agencies worldwide.</p>
+              <div class="feature-tags">
+                <span>ERA5</span><span>Open-Meteo</span><span>Sentinel-3</span>
+              </div>
+            </div>
+          </div>
+          <div class="feature-item reveal delay-3">
+            <div class="feature-icon fi-env">🌿</div>
+            <div class="feature-text">
+              <h3>Environmental Health</h3>
+              <p>NDVI vegetation index from Sentinel-2 optical imagery, air quality (PM2.5), and water balance — a complete picture of land vitality.</p>
+              <div class="feature-tags">
+                <span>Sentinel-2</span><span>CAMS</span><span>ERA5-Land</span>
+              </div>
+            </div>
+          </div>
+          <div class="feature-item reveal delay-4">
+            <div class="feature-icon fi-soil">🪨</div>
+            <div class="feature-text">
+              <h3>Soil Quality — Fixed 0–10 Scale</h3>
+              <p>pH, organic carbon, and nitrogen from SoilGrids at 250 m resolution. Scored on a fixed absolute scale so you can compare Poland and Croatia directly.</p>
+              <div class="feature-tags">
+                <span>SoilGrids (ISRIC)</span><span>Sentinel-1</span>
+              </div>
+            </div>
+          </div>
+          <div class="feature-item reveal delay-5">
+            <div class="feature-icon fi-price">💶</div>
+            <div class="feature-text">
+              <h3>Land Prices Overlay</h3>
+              <p>Eurostat farmland purchase prices (€/ha) by NUTS region — always overlayable on any layer. Instantly spot undervalued fertile land across Europe.</p>
+              <div class="feature-tags">
+                <span>Eurostat apri_lprc</span><span>NUTS2</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Map Mockup -->
+      <div class="reveal-right delay-2" style="position:sticky;top:100px;">
+        <div class="map-mockup">
+          <div class="map-header">
+            <div class="map-dot map-dot-r"></div>
+            <div class="map-dot map-dot-y"></div>
+            <div class="map-dot map-dot-g"></div>
+            <div class="map-title-bar">ESA Agriculture Advisor — Croatia</div>
+          </div>
+          <div class="map-body">
+            <div class="heatmap-anim"></div>
+            <div class="map-grid-overlay"></div>
+            <div class="map-country-border"></div>
+            <div class="map-sidebar-mock">
+              <div>
+                <div class="mock-legend-title">Active Layer</div>
+                <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+                  <div class="mock-layer-btn">Soil Quality</div>
+                  <div class="mock-layer-btn inactive">Atmospheric</div>
+                  <div class="mock-layer-btn inactive">Environmental</div>
+                </div>
+              </div>
+              <div>
+                <div class="mock-legend-title">Legend</div>
+                <div class="mock-legend-bar" style="margin-top:6px;"></div>
+                <div class="mock-legend-labels"><span>0 Sterile</span><span>10 Fertile</span></div>
+              </div>
+              <div style="text-align:center;">
+                <div class="mock-legend-title" style="margin-bottom:8px;">Selected</div>
+                <div class="mock-score-circle">
+                  <div class="mock-score-num">7.2</div>
+                  <div class="mock-score-den">/10</div>
+                </div>
+              </div>
+            </div>
+            <div class="map-timeline">
+              <span class="tl-label">2000</span>
+              <div class="timeline-track">
+                <div class="timeline-fill"></div>
+                <div class="timeline-thumb"></div>
+              </div>
+              <span class="tl-label">2050</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─── FOR WHOM ──────────────────────────────────────────────────── -->
+<section id="whom" class="section">
+  <div class="container">
+    <div class="section-label reveal">For Whom</div>
+    <h2 class="section-title reveal delay-1">Built for everyone<br>who works with land.</h2>
+    <div class="divider reveal delay-2"></div>
+    <p class="section-sub reveal delay-2">
+      Whether you're buying a field, advising a government, or researching crop resilience —
+      ESA Agriculture Advisor gives you the same satellite intelligence that was previously
+      available only to institutions with dedicated GIS teams.
+    </p>
+    <div class="audience-grid">
+      <div class="audience-card reveal delay-1">
+        <div class="audience-emoji">👨‍🌾</div>
+        <h3>Farmers &amp; Landowners</h3>
+        <p>Compare soil quality across fields and regions on a consistent 0–10 scale. See how your local water balance and temperature have evolved over 25 years.</p>
+        <span class="value-tag">Soil + Climate History</span>
+      </div>
+      <div class="audience-card reveal delay-2">
+        <div class="audience-emoji">📊</div>
+        <h3>Agricultural Investors</h3>
+        <p>Overlay land prices directly on the soil quality heatmap. Identify fertile land that's still priced low — before everyone else does.</p>
+        <span class="value-tag">Soil vs. Price Overlay</span>
+      </div>
+      <div class="audience-card reveal delay-3">
+        <div class="audience-emoji">🔬</div>
+        <h3>Agronomists &amp; Researchers</h3>
+        <p>Access ERA5-backed monthly climate data from 2000. Cross-reference NDVI vegetation health with atmospheric conditions at grid level.</p>
+        <span class="value-tag">25yr Monthly Archive</span>
+      </div>
+      <div class="audience-card reveal delay-2">
+        <div class="audience-emoji">🏛️</div>
+        <h3>Policy Analysts</h3>
+        <p>View ML-projected conditions for 2026–2050 at the regional level. Ground food security planning in trend and seasonality models trained on real data.</p>
+        <span class="value-tag">2050 ML Forecasts</span>
+      </div>
+      <div class="audience-card reveal delay-3">
+        <div class="audience-emoji">🌍</div>
+        <h3>Environmental NGOs</h3>
+        <p>Track vegetation health and soil degradation trends across Europe over decades. Quantify impact with before/after timeline comparisons.</p>
+        <span class="value-tag">Environmental Trends</span>
+      </div>
+      <div class="audience-card reveal delay-4">
+        <div class="audience-emoji">⚙️</div>
+        <h3>Agri-tech Developers</h3>
+        <p>A documented REST API with open data sources. A working, extensible backend and map UI to build on top of — no proprietary lock-in.</p>
+        <span class="value-tag">Open REST API</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─── HOW IT WORKS ──────────────────────────────────────────────── -->
+<section id="how" class="section">
+  <div class="container">
+    <div class="section-label reveal">Technical Pipeline</div>
+    <h2 class="section-title reveal delay-1">From raw satellite data<br>to your screen in seconds.</h2>
+    <div class="divider reveal delay-2"></div>
+    <p class="section-sub reveal delay-2">
+      Under the hood, a finely-tuned data pipeline ingests live APIs, renders
+      interpolated heatmaps server-side, and streams the result to the browser
+      — all with intelligent fallback chains to handle sparse data gracefully.
+    </p>
+    <div class="pipeline">
+      <div class="pipeline-step reveal delay-1">
+        <div class="step-number">1</div>
+        <div class="step-content">
+          <h3>Country Selection &amp; Boundary Fetch</h3>
+          <p>The user picks any of 43 European countries. The backend fetches the precise GeoJSON boundary from OpenStreetMap Nominatim and caches it to disk. For countries with overseas territories (France, Spain, Norway), only the mainland polygon is used for grid generation — preventing French Guiana from corrupting the European heatmap.</p>
+          <div class="step-badges">
+            <span class="step-badge">Nominatim / OSM</span>
+            <span class="step-badge">GeoJSON Polygon</span>
+            <span class="step-badge">_main_bbox()</span>
+          </div>
+        </div>
+      </div>
+      <div class="pipeline-step reveal delay-2">
+        <div class="step-number">2</div>
+        <div class="step-content">
+          <h3>Grid Generation (~120 Sample Points)</h3>
+          <p>A regular lat/lon grid is generated inside the country's mainland bounding box. Grid density adapts to the country's aspect ratio to keep point spacing uniform. Points outside the polygon boundary are filtered using Shapely geometry checks.</p>
+          <div class="step-badges">
+            <span class="step-badge">Shapely</span>
+            <span class="step-badge">~120 grid points</span>
+            <span class="step-badge">Aspect-ratio adaptive</span>
+          </div>
+        </div>
+      </div>
+      <div class="pipeline-step reveal delay-3">
+        <div class="step-number">3</div>
+        <div class="step-content">
+          <h3>Parallel Data Fetch per Layer</h3>
+          <p>All grid points are batched into a single API request. ERA5 via Open-Meteo returns climate data for all ~120 points in one call. SoilGrids is fetched with 8 parallel threads. Sentinel-2 NDVI is retrieved as a cloud-masked 30-day mosaic. No credentials required for full functionality.</p>
+          <div class="step-badges">
+            <span class="step-badge">Open-Meteo (batched)</span>
+            <span class="step-badge">SoilGrids (8 threads)</span>
+            <span class="step-badge">Sentinel Hub SDK</span>
+            <span class="step-badge">CAMS AQ API</span>
+          </div>
+        </div>
+      </div>
+      <div class="pipeline-step reveal delay-4">
+        <div class="step-number">4</div>
+        <div class="step-content">
+          <h3>Server-Side Heatmap Rendering</h3>
+          <p>SciPy's griddata interpolates sample values onto a dense pixel grid using a cubic → linear → nearest fallback chain. A Gaussian blur smooths interpolation artefacts. The country mask is applied per-pixel using Matplotlib path clipping. The final PNG is alpha-blended and base64-encoded for transfer.</p>
+          <div class="step-badges">
+            <span class="step-badge">scipy.griddata (cubic)</span>
+            <span class="step-badge">Pillow PNG</span>
+            <span class="step-badge">Gaussian blur σ=1.5</span>
+            <span class="step-badge">Alpha masking</span>
+          </div>
+        </div>
+      </div>
+      <div class="pipeline-step reveal delay-5">
+        <div class="step-number">5</div>
+        <div class="step-content">
+          <h3>Leaflet Overlay + Interactive Grid</h3>
+          <p>The PNG is served as a georeferenced Leaflet ImageOverlay. An invisible grid of L.rectangle cells (sized by median point spacing) overlays the heatmap — providing hover highlights and click targets that open the Selected Quadrant panel with per-cell scores and raw parameter values.</p>
+          <div class="step-badges">
+            <span class="step-badge">Leaflet.js 1.9.4</span>
+            <span class="step-badge">L.imageOverlay</span>
+            <span class="step-badge">L.rectangle grid</span>
+            <span class="step-badge">Sidebar quadrant panel</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─── DATA SOURCES ──────────────────────────────────────────────── -->
+<section id="data" class="section">
+  <div class="container">
+    <div class="section-label reveal">Data Sources</div>
+    <h2 class="section-title reveal delay-1">Built on the most authoritative<br>open datasets in existence.</h2>
+    <div class="divider reveal delay-2"></div>
+    <p class="section-sub reveal delay-2">
+      Every number on the map traces back to a peer-reviewed, operationally validated data product.
+      No synthetic data. No guesswork. Five best-in-class sources, fused into one interface.
+    </p>
+    <div class="sources-grid">
+      <div class="source-card reveal delay-1">
+        <div class="source-logo">🛰️</div>
+        <h3>Sentinel-2 — NDVI</h3>
+        <p>10 m resolution optical imagery from ESA's Sentinel constellation. A ±30-day cloud-masked mosaic computes the Normalised Difference Vegetation Index — the gold standard for vegetation health mapping.</p>
+        <span class="free-tag">Free tier available</span>
+        <span class="detail">5-day revisit</span>
+      </div>
+      <div class="source-card reveal delay-2">
+        <div class="source-logo">🌦️</div>
+        <h3>ERA5 — Climate Reanalysis</h3>
+        <p>ECMWF's fifth-generation atmospheric reanalysis. 31 km global coverage from 1940 to present, assimilating satellites, radiosondes, and surface stations into a physically consistent model. Used by meteorological agencies worldwide.</p>
+        <span class="free-tag">No auth required</span>
+        <span class="detail">via Open-Meteo</span>
+      </div>
+      <div class="source-card reveal delay-3">
+        <div class="source-logo">🪱</div>
+        <h3>SoilGrids — ISRIC</h3>
+        <p>Global digital soil mapping at 250 m resolution. Machine-learning predictions of pH, organic carbon, and nitrogen derived from 230,000 soil profiles and remote sensing covariates. The most comprehensive open soil dataset on Earth.</p>
+        <span class="free-tag">Free REST API</span>
+        <span class="detail">250 m resolution</span>
+      </div>
+      <div class="source-card reveal delay-2">
+        <div class="source-logo">📈</div>
+        <h3>Eurostat — Land Prices</h3>
+        <p>The apri_lprc dataset: official farmland purchase prices in €/ha by NUTS2 region, reported annually by EU member states. The only authoritative public source for cross-country land price comparison in Europe.</p>
+        <span class="free-tag">JSON-stat API</span>
+        <span class="detail">NUTS2 regional</span>
+      </div>
+      <div class="source-card reveal delay-3">
+        <div class="source-logo">💨</div>
+        <h3>CAMS — Air Quality</h3>
+        <p>Copernicus Atmosphere Monitoring Service forecasts and reanalysis. PM2.5 particulate concentrations and European AQI index used to score environmental health — a critical but often overlooked factor in agricultural productivity.</p>
+        <span class="free-tag">Open-Meteo AQ</span>
+        <span class="detail">Hourly forecast</span>
+      </div>
+      <div class="source-card reveal delay-4">
+        <div class="source-logo">🗺️</div>
+        <h3>OpenStreetMap — Boundaries</h3>
+        <p>Nominatim geocoding provides precise GeoJSON country polygons and NUTS region centroids. Overseas territory aware — France, Spain, Portugal and Norway correctly resolve to mainland Europe only.</p>
+        <span class="free-tag">No auth required</span>
+        <span class="detail">43 countries</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─── ML SECTION ────────────────────────────────────────────────── -->
+<section id="ml" class="section">
+  <div class="container">
+    <div class="ml-grid">
+      <div>
+        <div class="section-label reveal">Machine Learning</div>
+        <h2 class="section-title reveal delay-1">See the future.<br>Grounded in 25 years of truth.</h2>
+        <div class="divider reveal delay-2"></div>
+        <p class="section-sub reveal delay-2">
+          For dates from 2026 to 2050, the app switches to pre-trained ML models
+          that extrapolate climate conditions using trend and seasonal patterns
+          learned from the full ERA5 historical record — 300 months of real data
+          per grid point per country.
+        </p>
+        <div class="ml-features reveal delay-3">
+          <div class="ml-feature">
+            <div class="label">Linear trend</div>
+            <div class="desc">Long-term climate change signal extracted from 25yr record</div>
+          </div>
+          <div class="ml-feature">
+            <div class="label">Quadratic term</div>
+            <div class="desc">Captures accelerating warming trends without overfitting</div>
+          </div>
+          <div class="ml-feature">
+            <div class="label">Annual cycle</div>
+            <div class="desc">Summer/winter seasonality via sine + cosine Fourier terms</div>
+          </div>
+          <div class="ml-feature">
+            <div class="label">Semi-annual cycle</div>
+            <div class="desc">Spring and autumn secondary peaks — bi-modal seasonality</div>
+          </div>
+          <div class="ml-feature">
+            <div class="label">Per grid point</div>
+            <div class="desc">Independent model for every ~25 pts per country — spatial variation preserved</div>
+          </div>
+          <div class="ml-feature">
+            <div class="label">612 months</div>
+            <div class="desc">Predictions pre-generated for Jan 2000 – Dec 2050 and stored as .npz</div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="timeline-viz reveal-right delay-2">
+          <div class="tl-viz-title">Timeline Coverage</div>
+          <div style="margin-top: 28px; margin-bottom: 8px;">
+            <div class="tl-viz-bar">
+              <div class="tl-seg-past">ERA5 Archive (real data)</div>
+              <div class="tl-seg-now"></div>
+              <div class="tl-seg-future">ML Forecast</div>
+            </div>
+            <div class="tl-years">
+              <span>2000</span>
+              <span>2012</span>
+              <span>2024</span>
+              <span>2037</span>
+              <span>2050</span>
+            </div>
+          </div>
+          <div class="ml-equation reveal delay-3">
+            <div class="comment"># 7-feature least-squares per grid point</div>
+            y = β₀<br>
+            &nbsp;&nbsp; + β₁·t &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="comment"># trend</span><br>
+            &nbsp;&nbsp; + β₂·(t²/300)&nbsp;<span class="comment"># acceleration</span><br>
+            &nbsp;&nbsp; + β₃·sin(2πm/12)<span class="comment"># annual</span><br>
+            &nbsp;&nbsp; + β₄·cos(2πm/12)<br>
+            &nbsp;&nbsp; + β₅·sin(4πm/12)<span class="comment"># semi-annual</span><br>
+            &nbsp;&nbsp; + β₆·cos(4πm/12)
+          </div>
+        </div>
+        <div class="reveal-right delay-3" style="margin-top:20px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px 24px;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin-bottom:12px;">Training Pipeline</div>
+          <div style="font-size:0.84rem;color:var(--muted);line-height:2;">
+            <span style="color:var(--accent);font-weight:600;">python train.py --countries HR,DE,FR,PL</span><br>
+            Fetches ERA5 daily → aggregates monthly → fits 7-feature OLS →
+            saves predictions for 2000–2050 as compressed <span style="color:var(--text);">.npz</span>.
+            Typical file: <span style="color:var(--text);">0.3 MB per country</span>.
+            Re-run with <span style="color:var(--accent);">--resume</span> to skip already-trained countries.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─── CTA ───────────────────────────────────────────────────────── -->
+<section id="cta" class="section">
+  <div class="cta-glow"></div>
+  <div class="container">
+    <div class="section-label reveal" style="margin:0 auto 20px;display:block;text-align:center;width:fit-content;">Ready to explore</div>
+    <h2 class="reveal delay-1">
+      Every European field.<br>
+      <span class="highlight">50 years of insight.</span>
+    </h2>
+    <p class="reveal delay-2">
+      Three clicks to your first heatmap. No account, no credit card, no GIS expertise required.
+      Pure satellite intelligence, served on demand.
+    </p>
+    <div class="cta-actions reveal delay-3">
+      <a href="http://127.0.0.1:5000" target="_blank" class="btn-primary btn-large">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="10 8 16 12 10 16"/></svg>
+        Launch ESA Agriculture Advisor
+      </a>
+    </div>
+    <p class="cta-note reveal delay-4">
+      Runs locally on Python + Flask. All data sources are free and open.
+    </p>
+  </div>
+</section>
+
+<!-- ─── FOOTER ────────────────────────────────────────────────────── -->
+<footer>
+  <div class="container">
+    <div class="footer-logo">
+      <svg width="24" height="24" viewBox="0 0 48 48" fill="none">
+        <circle cx="24" cy="24" r="21" stroke="#00b4d8" stroke-width="2"/>
+        <ellipse cx="24" cy="24" rx="9" ry="21" stroke="#00b4d8" stroke-width="1.5"/>
+        <line x1="3" y1="24" x2="45" y2="24" stroke="#00b4d8" stroke-width="1.5"/>
+        <circle cx="24" cy="24" r="4" fill="#00b4d8"/>
+      </svg>
+      <span>ESA Agriculture Advisor</span>
+    </div>
+    <p>Satellite intelligence for European agriculture &mdash; powered by ERA5, Sentinel, SoilGrids, and Eurostat.</p>
+  </div>
+</footer>
+
+<!-- ─── SCRIPTS ───────────────────────────────────────────────────── -->
+<script>
+  /* Stars */
+  (function() {
+    const canvas = document.getElementById('stars-canvas');
+    const ctx = canvas.getContext('2d');
+    let stars = [];
+    function resize() {
+      canvas.width  = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    function initStars() {
+      stars = [];
+      for (let i = 0; i < 180; i++) {
+        stars.push({
+          x: Math.random() * canvas.width,
+          y: Math.random() * canvas.height,
+          r: Math.random() * 1.4 + 0.2,
+          a: Math.random(),
+          speed: Math.random() * 0.003 + 0.001,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+    function draw(t) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      stars.forEach(s => {
+        const alpha = s.a * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(200,230,255,${alpha})`;
+        ctx.fill();
+      });
+      requestAnimationFrame(draw);
+    }
+    resize();
+    initStars();
+    window.addEventListener('resize', () => { resize(); initStars(); });
+    requestAnimationFrame(draw);
+  })();
+
+  /* Scroll reveal */
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) { e.target.classList.add('visible'); }
+    });
+  }, { threshold: 0.12 });
+  document.querySelectorAll('.reveal, .reveal-left, .reveal-right')
+    .forEach(el => observer.observe(el));
+
+  /* Counter animation */
+  function animateCounter(el) {
+    const target = parseInt(el.dataset.target);
+    const duration = 1200;
+    const start = performance.now();
+    function update(now) {
+      const elapsed = now - start;
+      const progress = Math.min(elapsed / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      el.textContent = Math.round(eased * target);
+      if (progress < 1) requestAnimationFrame(update);
+    }
+    requestAnimationFrame(update);
+  }
+  const counterObserver = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        animateCounter(e.target);
+        counterObserver.unobserve(e.target);
+      }
+    });
+  }, { threshold: 0.5 });
+  document.querySelectorAll('.counter').forEach(el => counterObserver.observe(el));
+
+  /* Nav background on scroll */
+  window.addEventListener('scroll', () => {
+    document.querySelector('nav').style.background =
+      window.scrollY > 10 ? 'rgba(7,11,20,0.97)' : 'rgba(7,11,20,0.85)';
+  });
+</script>
+</body>
+</html>
