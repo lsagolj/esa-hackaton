@@ -64,6 +64,21 @@ function dateToISO(d) {
   return d.toISOString().slice(0, 10);
 }
 
+// ===== Parameter explanatory notes (for toggleable info boxes) =====
+const PARAM_NOTES = {
+  'NDVI': 'NDVI = (NIR − Red) / (NIR + Red), using Sentinel-2 bands B08 and B04. Ranges from −1 to +1. Dense healthy vegetation: >0.6 · Sparse vegetation: 0.2–0.6 · Bare soil: ~0.1 · Water: negative.',
+  'Air Quality': 'European AQI aggregates PM2.5, PM10, NO2, O3 and SO2 into a 0–100+ index. 0–20: Good · 20–40: Fair · 40–60: Moderate · 60–80: Poor · 80+: Very Poor. Source: Copernicus CAMS.',
+  'Emissions': 'NO2 and CO concentrations (μg/m³) from Copernicus CAMS. Elevated NO2 indicates road traffic or industrial activity. Elevated CO indicates biomass burning or incomplete combustion.',
+  'Org. Carbon': 'Soil Organic Carbon (SOC) measures decomposed organic matter in g/kg. Values >20 g/kg are highly fertile. Sourced from ISRIC SoilGrids 250 m model, trained on 230,000+ real soil profiles.',
+  'PM2.5': 'Fine particulate matter ≤2.5 μm (μg/m³) from Copernicus CAMS. Values below 10 μg/m³ are good. WHO annual guideline is 5 μg/m³. High PM2.5 reduces crop yields and soil biota health.',
+  'Moisture Proxy': 'Water balance = precipitation − reference evapotranspiration (ET₀), normalised 0–1. Above 0.5 means moisture surplus (good for crops). Below 0.5 means drought stress.',
+};
+
+function findParamNote(paramKey) {
+  const entry = Object.entries(PARAM_NOTES).find(([k]) => paramKey.includes(k));
+  return entry ? entry[1] : null;
+}
+
 // ===== Grid helpers =====
 function computeHalfCellSizes(points) {
   function medianGap(sorted) {
@@ -174,6 +189,13 @@ async function initScreen1() {
     document.getElementById('s2-country-name').textContent = state.country.name;
     showScreen('screen-2');
   });
+
+  document.getElementById('btn-about').addEventListener('click', () => showScreen('screen-4'));
+}
+
+// ===== Screen 4 (About) =====
+function initScreen4() {
+  document.getElementById('btn-back-about').addEventListener('click', () => showScreen('screen-1'));
 }
 
 // ===== Screen 2 =====
@@ -325,13 +347,13 @@ function renderLayer(key, data) {
   data.points.forEach(pt => {
     const rect = L.rectangle(
       [[pt.lat - dlat, pt.lon - dlon], [pt.lat + dlat, pt.lon + dlon]],
-      { color: 'rgba(255,255,255,0.3)', weight: 0.5, fillOpacity: 0, interactive: true }
+      { color: 'rgba(255,255,255,0.25)', weight: 0.5, fillColor: '#ffffff', fillOpacity: 0.001, interactive: true }
     );
     rect.on('click', () => {
       if (key === state.activeLayer) updateQuadrantInfo(key, pt);
     });
-    rect.on('mouseover', function () { this.setStyle({ fillColor: '#ffffff', fillOpacity: 0.12 }); });
-    rect.on('mouseout',  function () { this.setStyle({ fillOpacity: 0 }); });
+    rect.on('mouseover', function () { this.setStyle({ fillOpacity: 0.12 }); });
+    rect.on('mouseout',  function () { this.setStyle({ fillOpacity: 0.001 }); });
     popupGrp.addLayer(rect);
   });
   state.popupGroups[key] = popupGrp;
@@ -361,21 +383,24 @@ function updateQuadrantInfo(key, pt) {
   paramsEl.innerHTML = '';
   if (pt.raw) {
     const entries = Object.entries(pt.raw);
-    // Fold if > 4 params
+    function buildParamBlock(k, v) {
+      const note = findParamNote(k);
+      const noteHtml = note
+        ? `<details class="qp-note"><summary>How is this calculated?</summary><p>${note}</p></details>`
+        : '';
+      return `<div class="quadrant-param-wrap">
+        <div class="quadrant-param"><span class="qp-key">${k}</span><span class="qp-val">${v}</span></div>
+        ${noteHtml}
+      </div>`;
+    }
     const visible = entries.slice(0, 4);
     const hidden  = entries.slice(4);
-    visible.forEach(([k, v]) => {
-      paramsEl.innerHTML +=
-        `<div class="quadrant-param"><span class="qp-key">${k}</span><span class="qp-val">${v}</span></div>`;
-    });
+    visible.forEach(([k, v]) => { paramsEl.innerHTML += buildParamBlock(k, v); });
     if (hidden.length) {
       const details = document.createElement('details');
       details.className = 'quadrant-more';
       details.innerHTML = `<summary>${hidden.length} more…</summary>`;
-      hidden.forEach(([k, v]) => {
-        details.innerHTML +=
-          `<div class="quadrant-param"><span class="qp-key">${k}</span><span class="qp-val">${v}</span></div>`;
-      });
+      hidden.forEach(([k, v]) => { details.innerHTML += buildParamBlock(k, v); });
       paramsEl.appendChild(details);
     }
   }
@@ -415,7 +440,7 @@ function renderLandPriceLayer(data) {
   data.points.forEach(pt => {
     const rect = L.rectangle(
       [[pt.lat - lpDlat, pt.lon - lpDlon], [pt.lat + lpDlat, pt.lon + lpDlon]],
-      { color: 'rgba(255,220,100,0.5)', weight: 0.8, fillOpacity: 0, interactive: true }
+      { color: 'rgba(255,220,100,0.5)', weight: 0.8, fillColor: '#ffd700', fillOpacity: 0.001, interactive: true }
     );
     let html = `<div class="popup-title">${data.label}</div>`;
     if (pt.raw) {
@@ -425,7 +450,7 @@ function renderLandPriceLayer(data) {
     }
     rect.bindPopup(html);
     rect.on('mouseover', function () { this.setStyle({ fillColor: '#ffd700', fillOpacity: 0.15 }); });
-    rect.on('mouseout',  function () { this.setStyle({ fillOpacity: 0 }); });
+    rect.on('mouseout',  function () { this.setStyle({ fillOpacity: 0.001 }); });
     grp.addLayer(rect);
   });
   grp.addTo(state.map);
@@ -591,6 +616,7 @@ function initBackButtons() {
 async function boot() {
   await initScreen1();
   initScreen2();
+  initScreen4();
   initTimeline();
   initCropPlanning();
   initBackButtons();

@@ -50,6 +50,11 @@
       <span class="badge">SoilGrids</span>
       <span class="badge">Copernicus CDS</span>
     </div>
+
+    <button id="btn-about" class="btn-about">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      About this project
+    </button>
   </div>
 </div>
 
@@ -241,6 +246,179 @@
     </div>
     <div id="timeline-date" class="timeline-date">Today</div>
   </div>
+</div>
+
+<!-- ===== SCREEN 4: About the Project ===== -->
+<div id="screen-4" class="screen hidden">
+  <div class="s4-header">
+    <button id="btn-back-about" class="btn-back">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      Back
+    </button>
+    <div class="s4-header-title">About the Project</div>
+  </div>
+
+  <div class="s4-body">
+
+    <!-- Hero -->
+    <div class="s4-hero">
+      <div class="s4-hero-label">ESA Agriculture Advisor</div>
+      <h1 class="s4-hero-title">Satellite intelligence<br>for European farming.</h1>
+      <p class="s4-hero-sub">Turning raw satellite and reanalysis data into actionable agricultural intelligence — interactive heatmaps over any European country, across a timeline spanning 2000 to 2050.</p>
+    </div>
+
+    <!-- What we build -->
+    <div class="s4-section">
+      <div class="s4-section-label">What we built</div>
+      <div class="s4-layers-grid">
+        <div class="s4-layer-card">
+          <div class="s4-layer-icon s4-icon-atm">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6v6l4 2"/></svg>
+          </div>
+          <div>
+            <div class="s4-layer-name">Atmospheric State</div>
+            <div class="s4-layer-desc">Temperature, precipitation, solar radiation from ERA5 reanalysis</div>
+          </div>
+        </div>
+        <div class="s4-layer-card">
+          <div class="s4-layer-icon s4-icon-env">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-6 8-12a8 8 0 0 0-16 0c0 6 8 12 8 12z"/><circle cx="12" cy="10" r="3"/></svg>
+          </div>
+          <div>
+            <div class="s4-layer-name">Environmental Health</div>
+            <div class="s4-layer-desc">NDVI vegetation index, air quality (PM2.5), water balance</div>
+          </div>
+        </div>
+        <div class="s4-layer-card">
+          <div class="s4-layer-icon s4-icon-soil">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 20h18"/><path d="M5 20V10c0-3 3-6 7-6s7 3 7 6v10"/><path d="M9 20v-6"/><path d="M15 20v-6"/></svg>
+          </div>
+          <div>
+            <div class="s4-layer-name">Soil Quality — 0 to 10</div>
+            <div class="s4-layer-desc">pH, organic carbon, nitrogen on a fixed absolute scale for cross-region comparison</div>
+          </div>
+        </div>
+        <div class="s4-layer-card">
+          <div class="s4-layer-icon s4-icon-price">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/><path d="M8 14h8"/></svg>
+          </div>
+          <div>
+            <div class="s4-layer-name">Land Prices Overlay</div>
+            <div class="s4-layer-desc">Eurostat farmland prices (€/ha) by NUTS2 region — overlay on any layer</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Why it matters -->
+    <div class="s4-section s4-section-alt">
+      <div class="s4-section-label">Why it matters</div>
+      <div class="s4-pitch-text">
+        <p>Food production is becoming increasingly important for Europe as the continent relies heavily on imported agricultural products. In times of geopolitical uncertainty, food — like energy or raw materials — can become a tool of economic pressure and political leverage.</p>
+        <p>Buying agricultural land is a high-risk investment: margins are often low, environmental conditions vary widely, and poor planning can result in years of financial loss.</p>
+        <p>Our platform reduces this uncertainty by helping users make better-informed decisions when purchasing farmland. For any selected area, it analyses land price estimates, soil quality, humidity levels, and crop-growing potential — identifying which crops are most suitable and providing an overview of sustainability and productivity.</p>
+        <blockquote class="s4-quote">There is no single place where you can point at a region of Europe and instantly see: how good is the soil here, what is the climate doing, and what will conditions look like by 2040?<br><span>— Until now.</span></blockquote>
+      </div>
+    </div>
+
+    <!-- Who it's for -->
+    <div class="s4-section">
+      <div class="s4-section-label">Who it's for</div>
+      <div class="s4-audience-grid">
+        <div class="s4-audience-card">
+          <span class="s4-audience-icon">👨‍🌾</span>
+          <div class="s4-audience-role">Farmers &amp; Landowners</div>
+          <div class="s4-audience-value">Compare soil quality on a fixed scale. See 25 years of local climate history.</div>
+        </div>
+        <div class="s4-audience-card">
+          <span class="s4-audience-icon">📊</span>
+          <div class="s4-audience-role">Agricultural Investors</div>
+          <div class="s4-audience-value">Overlay land prices on fertility maps to spot undervalued land.</div>
+        </div>
+        <div class="s4-audience-card">
+          <span class="s4-audience-icon">🔬</span>
+          <div class="s4-audience-role">Agronomists &amp; Researchers</div>
+          <div class="s4-audience-value">Monthly ERA5 climate archive from 2000. Cross-reference NDVI with atmospheric data.</div>
+        </div>
+        <div class="s4-audience-card">
+          <span class="s4-audience-icon">🏛️</span>
+          <div class="s4-audience-role">Policy Analysts</div>
+          <div class="s4-audience-value">ML-projected conditions 2026–2050, grounded in 25 years of real satellite data.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Data sources -->
+    <div class="s4-section s4-section-alt">
+      <div class="s4-section-label">Data sources</div>
+      <div class="s4-sources-list">
+        <div class="s4-source-row">
+          <div class="s4-source-badge s4-badge-blue">ERA5</div>
+          <div>
+            <div class="s4-source-name">ECMWF ERA5 Reanalysis — via Open-Meteo</div>
+            <div class="s4-source-desc">25+ years of global atmospheric data at 31 km resolution. Temperature, precipitation, solar irradiance. The same dataset used by meteorological agencies worldwide. Free, no authentication.</div>
+          </div>
+        </div>
+        <div class="s4-source-row">
+          <div class="s4-source-badge s4-badge-green">S-2</div>
+          <div>
+            <div class="s4-source-name">Sentinel-2 NDVI — ESA Copernicus</div>
+            <div class="s4-source-desc">10 m resolution optical imagery, 5-day revisit across Europe. NDVI computed from NIR and Red bands: (B08 − B04) / (B08 + B04). Cloud-masked 30-day mosaics. Falls back to ERA5 water balance without credentials.</div>
+          </div>
+        </div>
+        <div class="s4-source-row">
+          <div class="s4-source-badge s4-badge-brown">ISRIC</div>
+          <div>
+            <div class="s4-source-name">SoilGrids — ISRIC World Soil Information</div>
+            <div class="s4-source-desc">Global digital soil maps at 250 m resolution. Soil pH, organic carbon (SOC), and nitrogen from 230,000 real soil profiles combined with remote sensing. Free REST API, parallelised across 8 threads.</div>
+          </div>
+        </div>
+        <div class="s4-source-row">
+          <div class="s4-source-badge s4-badge-amber">ESTAT</div>
+          <div>
+            <div class="s4-source-name">Eurostat apri_lprc — Agricultural Land Prices</div>
+            <div class="s4-source-desc">Official farmland purchase prices in €/ha by NUTS2 region, reported annually by EU member states. The only authoritative public source for cross-country land price comparison in Europe.</div>
+          </div>
+        </div>
+        <div class="s4-source-row">
+          <div class="s4-source-badge s4-badge-grey">CAMS</div>
+          <div>
+            <div class="s4-source-name">Copernicus CAMS — Air Quality</div>
+            <div class="s4-source-desc">PM2.5 particulate concentrations and European AQI index. Used to score environmental health — a critical factor in long-term agricultural productivity.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ML Pipeline -->
+    <div class="s4-section">
+      <div class="s4-section-label">Machine learning pipeline</div>
+      <div class="s4-ml-wrap">
+        <div class="s4-ml-text">
+          <p>ERA5 provides real measurements up to near-present. For dates from 2026 onward, the app uses pre-trained trend and seasonal models to extrapolate conditions to 2050 — 300 months of real data per grid point, per country.</p>
+          <div class="s4-ml-features">
+            <div class="s4-ml-feat"><span class="s4-ml-feat-label">Linear trend</span>Long-term climate change signal</div>
+            <div class="s4-ml-feat"><span class="s4-ml-feat-label">Quadratic term</span>Accelerating warming, damped</div>
+            <div class="s4-ml-feat"><span class="s4-ml-feat-label">Annual cycle</span>Summer / winter seasonality</div>
+            <div class="s4-ml-feat"><span class="s4-ml-feat-label">Semi-annual</span>Spring and autumn peaks</div>
+            <div class="s4-ml-feat"><span class="s4-ml-feat-label">Per grid point</span>~25 independent models per country</div>
+            <div class="s4-ml-feat"><span class="s4-ml-feat-label">612 months</span>Jan 2000 → Dec 2050 pre-generated</div>
+          </div>
+        </div>
+        <div class="s4-ml-eq">
+          <div class="s4-ml-eq-label">7-feature least-squares regression</div>
+          <pre class="s4-ml-code">y = β₀
+  + β₁·t          // trend
+  + β₂·(t²/300)   // acceleration
+  + β₃·sin(2πm/12) // annual
+  + β₄·cos(2πm/12)
+  + β₅·sin(4πm/12) // semi-annual
+  + β₆·cos(4πm/12)</pre>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- end s4-body -->
 </div>
 
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
