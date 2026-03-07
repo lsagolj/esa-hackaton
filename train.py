@@ -90,6 +90,20 @@ N_MONTHS = len(ALL_MONTHS)   # 612
 
 # ─────────────────────────── Geometry ─────────────────────────────────────────
 
+def _main_bbox(geojson):
+    """
+    Return the bounding box of the largest polygon in the geometry.
+    For countries with overseas territories (France, Spain, Portugal, Norway …)
+    this prevents the bounding box from spanning half the globe.
+    Returns (minlon, minlat, maxlon, maxlat).
+    """
+    geom = shape(geojson)
+    if geom.geom_type == "Polygon":
+        return geom.bounds
+    largest = max(geom.geoms, key=lambda p: p.area)
+    return largest.bounds
+
+
 def fetch_boundary(country_name):
     headers = {"User-Agent": "ESA-AgriAdvisor-Training/1.0"}
     params  = {"q": country_name, "polygon_geojson": 1,
@@ -108,7 +122,7 @@ def fetch_boundary(country_name):
 
 def generate_grid(geojson, n=GRID_N):
     geom = shape(geojson).simplify(0.01, preserve_topology=True)
-    minlon, minlat, maxlon, maxlat = geom.bounds
+    minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
     aspect = (maxlon - minlon) / max(maxlat - minlat, 0.001)
     n_lat  = max(3, int(np.sqrt(n / aspect)))
     n_lon  = max(3, int(n / n_lat))

@@ -275,6 +275,7 @@ async function loadLayerData(key, dateStr) {
     if (key === state.activeLayer) updateSidebarInfo(key, data);
   } catch (e) {
     console.error(`Layer ${key} error`, e);
+    setLoading('');
   }
 }
 

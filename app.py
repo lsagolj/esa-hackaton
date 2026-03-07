@@ -170,7 +170,6 @@ def fetch_boundary(country_name, code=None):
             with open(bnd_path) as f:
                 return json.load(f)
 
-    import json as _json
     headers = {"User-Agent": "ESA-AgriAdvisor/1.0"}
     params  = {"q": country_name, "polygon_geojson": 1,
                 "format": "json", "limit": 3, "featuretype": "country"}
@@ -186,13 +185,31 @@ def fetch_boundary(country_name, code=None):
     return None
 
 
+def _main_bbox(geojson):
+    """
+    Return the bounding box of the largest polygon in the geometry.
+    For countries with overseas territories (France, Spain, Portugal, Norway …)
+    this prevents the bounding box from spanning half the globe, which would
+    create near-empty grids and broken heatmaps.
+    Returns (minlon, minlat, maxlon, maxlat).
+    """
+    geom = shape(geojson)
+    if geom.geom_type == "Polygon":
+        return geom.bounds
+    # MultiPolygon: pick the polygon with the largest area
+    largest = max(geom.geoms, key=lambda p: p.area)
+    return largest.bounds
+
+
 def generate_grid(geojson, target_points=120):
     try:
         geom = shape(geojson)
     except Exception as e:
         print(f"Shape error: {e}")
         return []
-    minlon, minlat, maxlon, maxlat = geom.bounds
+    # Use the largest polygon's bbox so that overseas territories don't
+    # spread the grid across the ocean and leave mainland with no points.
+    minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
     lon_r, lat_r = maxlon - minlon, maxlat - minlat
     if lat_r == 0 or lon_r == 0:
         return []
@@ -240,8 +257,20 @@ def build_country_mask(geojson, grid_lon, grid_lat):
     glon, glat = np.meshgrid(grid_lon, grid_lat)
     pts    = np.column_stack([glon.ravel(), glat.ravel()])
     mask   = np.zeros(len(pts), dtype=bool)
-    polys  = [geom] if geom.geom_type == "Polygon" else list(geom.geoms)
-    for poly in polys:
+
+    # Image extent (the grid's bounding box)
+    img_minlon, img_maxlon = grid_lon[0], grid_lon[-1]
+    img_minlat, img_maxlat = grid_lat[0], grid_lat[-1]
+
+    all_polys = [geom] if geom.geom_type == "Polygon" else list(geom.geoms)
+    for poly in all_polys:
+        # Skip polygons that don't overlap the image extent at all
+        # (drops overseas territories when the image covers only mainland)
+        p_lon0, p_lat0, p_lon1, p_lat1 = poly.bounds
+        if p_lon1 < img_minlon or p_lon0 > img_maxlon:
+            continue
+        if p_lat1 < img_minlat or p_lat0 > img_maxlat:
+            continue
         ext  = np.array(poly.exterior.coords)
         ins  = MplPath(ext).contains_points(pts)
         holes = np.zeros(len(pts), dtype=bool)
@@ -261,8 +290,7 @@ def generate_heatmap_png(points, geojson, colorscale_name):
     variation visible even when the absolute range is narrow (e.g. 5–12 °C
     in a small country in winter).
     """
-    geom = shape(geojson)
-    minlon, minlat, maxlon, maxlat = geom.bounds
+    minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
     aspect = (maxlon - minlon) / max(maxlat - minlat, 0.001)
     base   = 500
     width  = int(np.clip(base * min(aspect, 3.0), 150, 800))
@@ -430,8 +458,7 @@ def build_environmental_live(grid, geojson, target_date, today):
 
     # ── Path A: real Sentinel-2 NDVI ─────────────────────────────────────────
     if config.has_sentinelhub():
-        geom = shape(geojson)
-        minlon, minlat, maxlon, maxlat = geom.bounds
+        minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
         aspect = (maxlon - minlon) / max(maxlat - minlat, 0.001)
         w = int(np.clip(500 * min(aspect, 3.0), 150, 800))
         h = int(np.clip(500 / max(aspect, 0.33), 150, 800))
@@ -573,11 +600,11 @@ def _legend_labels(layer_type, v_lo, v_hi, ml=False):
 
 def fetch_eurostat_apri_lprc():
     """Fetch and memory-cache the Eurostat farmland purchase price dataset."""
-    key = "apri_lprc_SOLD"
+    key = "apri_lprc"
     if key in _eurostat_cache:
         return _eurostat_cache[key]
     url    = f"{EUROSTAT_API}/apri_lprc"
-    params = {"format": "JSON", "lang": "EN", "indic_ag": "SOLD_PURE_AGRI"}
+    params = {"format": "JSON", "lang": "EN"}
     try:
         r = requests.get(url, params=params, timeout=40)
         if r.status_code == 200:
@@ -592,24 +619,25 @@ def fetch_eurostat_apri_lprc():
 
 def parse_eurostat_land_prices(country_code, year):
     """
-    Extract land price data for a country from the full apri_lprc dataset.
+    Extract arable land purchase price (EUR/ha) for a country from apri_lprc.
+    Dataset dims: freq × unit × agriprod × geo × time
     Returns ({geo_code: {label, eur_ha, eur_m2}}, actual_year_str).
     """
     data = fetch_eurostat_apri_lprc()
     if not data:
         return {}, str(year)
     try:
-        dim_ids = data["id"]
+        dim_ids = data["id"]   # e.g. ['freq', 'unit', 'agriprod', 'geo', 'time']
         sizes   = data["size"]
         raw_values = data.get("value", {})
-        # Eurostat may return value as a sparse dict {"idx": val} or as a list
         if isinstance(raw_values, list):
             values = {str(i): v for i, v in enumerate(raw_values) if v is not None}
         else:
             values = {k: v for k, v in raw_values.items() if v is not None}
 
-        geo_cat   = data["dimension"]["geo"]["category"]
-        time_cat  = data["dimension"]["time"]["category"]
+        dim = data["dimension"]
+        geo_cat    = dim["geo"]["category"]
+        time_cat   = dim["time"]["category"]
         geo_index  = geo_cat["index"]
         geo_labels = geo_cat.get("label", {})
         time_index = time_cat["index"]
@@ -620,35 +648,36 @@ def parse_eurostat_land_prices(country_code, year):
         if yr not in time_index:
             past = [y for y in avail if int(y) <= year]
             yr   = past[-1] if past else avail[-1]
-        time_idx = time_index[yr]
 
-        # Compute strides (rightmost dimension varies fastest)
+        # Build strides: rightmost dim varies fastest (C row-major)
         strides = {}
         s = 1
         for dim_id in reversed(dim_ids):
             strides[dim_id] = s
             s *= sizes[dim_ids.index(dim_id)]
 
-        # Optionally pick indic_ag index (might already be filtered to size-1)
-        indic_idx = 0
-        if "indic_ag" in data["dimension"]:
-            cat = data["dimension"]["indic_ag"]["category"]["index"]
-            indic_idx = cat.get("SOLD_PURE_AGRI", 0)
+        # Pick dimension values:  freq=A(0), unit=EUR_HA, agriprod=ARA
+        def pick_idx(dim_name, preferred, fallback=0):
+            if dim_name not in dim:
+                return 0
+            cat = dim[dim_name]["category"]["index"]
+            return cat.get(preferred, fallback)
 
-        unit_idx = 0
-        if "unit" in data["dimension"]:
-            cat = data["dimension"]["unit"]["category"]["index"]
-            unit_idx = cat.get("EUR_HA", next(iter(cat.values()), 0))
+        freq_idx  = pick_idx("freq",      "A",       0)
+        unit_idx  = pick_idx("unit",      "EUR_HA",  0)
+        agri_idx  = pick_idx("agriprod",  "ARA",     0)
+        time_idx  = time_index[yr]
 
         result = {}
         for geo_code, geo_idx in geo_index.items():
             if not geo_code.upper().startswith(country_code.upper()):
                 continue
-            idx = (indic_idx * strides.get("indic_ag", 0)
-                   + unit_idx  * strides.get("unit",      0)
-                   + geo_idx   * strides.get("geo",       1)
-                   + time_idx  * strides.get("time",      1))
-            val = values.get(str(idx))
+            flat = (freq_idx * strides.get("freq",     0)
+                    + unit_idx  * strides.get("unit",     0)
+                    + agri_idx  * strides.get("agriprod", 0)
+                    + geo_idx   * strides.get("geo",      1)
+                    + time_idx  * strides.get("time",     1))
+            val = values.get(str(flat))
             if val is not None:
                 eur_ha = float(val)
                 result[geo_code] = {
@@ -728,7 +757,7 @@ def api_land_prices(code):
         return jsonify({
             "error":   "no_data",
             "message": f"No Eurostat land price data for {name}. "
-                       "Dataset: apri_lprc (SOLD_PURE_AGRI)",
+                       "Dataset: apri_lprc (Arable land (ARA))",
         }), 404
 
     # Resolve each NUTS region to a lat/lon centroid
@@ -774,8 +803,7 @@ def api_land_prices(code):
     png_bytes, _, _ = generate_heatmap_png(norm_points, geojson, "price")
     image_b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode()
 
-    geom = shape(geojson)
-    minlon, minlat, maxlon, maxlat = geom.bounds
+    minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
 
     result = {
         "image":       image_b64,
@@ -783,7 +811,7 @@ def api_land_prices(code):
         "points":      norm_points,
         "colorscale":  "price",
         "label":       f"Land Price ({actual_year})",
-        "description": "Agricultural land purchase price — Eurostat apri_lprc (SOLD_PURE_AGRI)",
+        "description": "Agricultural land purchase price — Eurostat apri_lprc (Arable land (ARA))",
         "sources":     ["Eurostat", "apri_lprc"],
         "legend_lo":   f"€{p_lo:,.0f}/ha",
         "legend_hi":   f"€{p_hi:,.0f}/ha",
@@ -924,8 +952,7 @@ def api_heatmap(code, layer_type):
     # Convert raw 0-1 values back to human-readable units for the legend
     legend_lo, legend_hi = _legend_labels(layer_type, v_lo, v_hi, use_ml)
 
-    geom = shape(geojson)
-    minlon, minlat, maxlon, maxlat = geom.bounds
+    minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
 
     result = {
         "image":       image_b64,
