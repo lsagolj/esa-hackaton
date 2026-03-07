@@ -300,15 +300,18 @@ def build_country_mask(geojson, grid_lon, grid_lat):
     return mask.reshape(height, width)
 
 
-def generate_heatmap_png(points, geojson, colorscale_name):
+def generate_heatmap_png(points, geojson, colorscale_name, fixed_scale=False):
     """
     Returns (png_bytes, v_lo, v_hi) where v_lo/v_hi are the raw data values
-    that map to the colorscale endpoints after percentile stretching.
+    that map to the colorscale endpoints.
 
-    Percentile stretching (5th–95th) ensures the full colorscale is always
-    used regardless of absolute value range.  This is what makes regional
-    variation visible even when the absolute range is narrow (e.g. 5–12 °C
-    in a small country in winter).
+    By default uses percentile stretching (5th–95th) so regional variation is
+    always visible regardless of absolute range (e.g. 5–12 °C in winter).
+
+    When fixed_scale=True the raw 0-1 values are used directly with no
+    stretching — the colorscale always means the same thing regardless of
+    which country or date is shown (used for soil quality so regions can be
+    compared absolutely: 0 = sterile rock, 1 = maximally fertile).
     """
     minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
     aspect = (maxlon - minlon) / max(maxlat - minlat, 0.001)
@@ -324,16 +327,21 @@ def generate_heatmap_png(points, geojson, colorscale_name):
     src_lats = np.array([p["lat"]   for p in points])
     src_vals = np.array([p["value"] for p in points], dtype=float)
 
-    # ── Percentile stretch ──────────────────────────────────────────────────
-    # Expand the actual data range to fill the full colorscale so that regional
-    # variation is always visible.  We use 5th/95th percentile to be robust
-    # against outlier points.
-    v_lo = float(np.nanpercentile(src_vals, 5))
-    v_hi = float(np.nanpercentile(src_vals, 95))
-    if v_hi - v_lo < 1e-6:          # all values identical — flat field
-        v_lo = max(0.0, v_lo - 0.1)
-        v_hi = min(1.0, v_hi + 0.1)
-    src_vals_stretched = np.clip((src_vals - v_lo) / (v_hi - v_lo), 0.0, 1.0)
+    # ── Scale selection ──────────────────────────────────────────────────────
+    if fixed_scale:
+        # Absolute scale: 0.0 = worst, 1.0 = best — no stretching so every
+        # country is measured on the same ruler.
+        v_lo, v_hi = 0.0, 1.0
+        src_vals_stretched = np.clip(src_vals, 0.0, 1.0)
+    else:
+        # Percentile stretch: fills the full colorscale so regional variation
+        # is visible even when the absolute range is narrow.
+        v_lo = float(np.nanpercentile(src_vals, 5))
+        v_hi = float(np.nanpercentile(src_vals, 95))
+        if v_hi - v_lo < 1e-6:      # all values identical — flat field
+            v_lo = max(0.0, v_lo - 0.1)
+            v_hi = min(1.0, v_hi + 0.1)
+        src_vals_stretched = np.clip((src_vals - v_lo) / (v_hi - v_lo), 0.0, 1.0)
 
     # ── Interpolate on stretched values ─────────────────────────────────────
     # cubic needs ≥4 non-collinear points; linear needs ≥3; nearest works with ≥1.
@@ -621,8 +629,9 @@ def _legend_labels(layer_type, v_lo, v_hi, ml=False):
         return f"{v_lo:.2f}", f"{v_hi:.2f}"
 
     if layer_type == "soil":
-        # already a 0-1 quality score
-        return f"{v_lo:.2f}", f"{v_hi:.2f}"
+        # Fixed absolute scale: 0 = sterile rock, 10 = maximally fertile
+        # v_lo/v_hi are always 0.0/1.0 when fixed_scale=True
+        return f"{round(v_lo * 10)} – Sterile", f"{round(v_hi * 10)} – Fertile"
 
     return "Low", "High"
 
@@ -930,10 +939,34 @@ def api_heatmap(code, layer_type):
     if far_future:
         points, use_ml = ml_points(code, layer_type, target_date)
         if not use_ml:
-            return jsonify({
-                "error":   "ml_not_trained",
-                "message": f"ML models not available for {code}. Run: python train.py --countries {code}",
-            }), 202
+            # No trained model — fall back to live forecast for near-future dates
+            # (Open-Meteo provides reliable data ~14 days ahead)
+            days_ahead = (target_date - today).days
+            if days_ahead <= 14:
+                far_future = False   # handled by live data block below
+            else:
+                return jsonify({
+                    "error":   "ml_not_trained",
+                    "message": f"ML models not available for {code}. Run: python train.py --countries {code}",
+                }), 202
+
+        if use_ml:
+            # Filter points to the mainland bounding box.
+            # Old model files (trained before the generate_grid overseas-territory fix)
+            # contain points in French Guiana, Canary Islands, Svalbard etc.  Those
+            # distant points corrupt cubic interpolation over the mainland, producing
+            # a blank or garbage heatmap.  Drop anything outside the main polygon bbox.
+            minlon, minlat, maxlon, maxlat = _main_bbox(geojson)
+            margin = 1.5  # small buffer so border points aren't clipped
+            points = [p for p in points
+                      if minlat - margin <= p["lat"] <= maxlat + margin
+                      and minlon - margin <= p["lon"] <= maxlon + margin]
+            if not points:
+                return jsonify({
+                    "error":   "ml_not_trained",
+                    "message": (f"ML model for {code} contains no mainland data points. "
+                                f"Retrain with the fixed grid: python train.py --countries {code}"),
+                }), 202
 
     # ── Route: live ERA5 / SoilGrids for present & past ──────────────────────
     if not use_ml:
@@ -963,15 +996,15 @@ def api_heatmap(code, layer_type):
         else:  # soil
             points  = build_soil_live(grid)
             colorsc = "earth"
-            label   = "Soil Quality Index"
-            desc    = "Composite from SoilGrids (ISRIC): pH, organic carbon, nitrogen — 0–5 cm depth"
+            label   = "Soil Quality (0–10 fixed scale)"
+            desc    = "Absolute quality score: 0 = sterile rock, 10 = maximally fertile. Composite of pH, organic carbon and nitrogen from SoilGrids (ISRIC) 0–5 cm depth. Scale is fixed so regions can be compared directly."
             sources = ["SoilGrids (ISRIC)", "Sentinel-1"]
     else:
         # ML metadata
         layer_meta = {
             "atmospheric":   ("thermal",    "Temperature (°C)",            "ML forecast 2026–2050 — trend+seasonal model trained on ERA5 actual data 2000–2025"),
             "environmental": ("vegetation", "Environmental Health Index",  "ML forecast 2026–2050 — water balance (precip−ET₀) trend trained on ERA5 actual data 2000–2025"),
-            "soil":          ("earth",      "Soil Quality Index",          "ML forecast 2026–2050 — SoilGrids baseline modulated by ERA5 moisture trend (trained 2000–2025)"),
+            "soil":          ("earth",      "Soil Quality (0–10 fixed scale)", "ML forecast 2026–2050 — absolute 0–10 scale (0=sterile, 10=fertile). SoilGrids baseline modulated by ERA5 moisture trend."),
         }
         colorsc, label, desc = layer_meta[layer_type]
         sources = ["ERA5 trend model", "SoilGrids baseline", "Open-Meteo (training data)"]
@@ -981,7 +1014,9 @@ def api_heatmap(code, layer_type):
         png_bytes = png_override
         v_lo, v_hi = 0.0, 1.0
     else:
-        png_bytes, v_lo, v_hi = generate_heatmap_png(points, geojson, colorsc)
+        png_bytes, v_lo, v_hi = generate_heatmap_png(
+            points, geojson, colorsc, fixed_scale=(layer_type == "soil")
+        )
     image_b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode()
 
     # Convert raw 0-1 values back to human-readable units for the legend
