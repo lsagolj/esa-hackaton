@@ -14,6 +14,7 @@ const state = {
   landPriceGroup: null,
   landPriceVisible: false,
   landPriceData: null,
+  selectedQuadrant: null,
 };
 
 // ===== Flags =====
@@ -337,6 +338,7 @@ function renderLayer(key, data) {
 }
 
 function updateQuadrantInfo(key, pt) {
+  state.selectedQuadrant = { lat: pt.lat, lon: pt.lon };
   const section = document.getElementById('quadrant-section');
   section.classList.remove('hidden');
 
@@ -508,8 +510,6 @@ function initTimeline() {
       const dateStr = months === 0 ? null : dateToISO(offsetMonths(months));
       const year    = offsetMonths(months).getFullYear();
       for (const key of state.layers) {
-        // SoilGrids has no time series — skip time changes for soil
-        if (key === 'soil' && months !== 0) continue;
         await loadLayerData(key, dateStr);
       }
       // Reload land prices if overlay is active and year changed
@@ -523,6 +523,58 @@ function initTimeline() {
       switchLayer(state.activeLayer);
     }, 700);
   });
+}
+
+// ===== Crop Planning Modal =====
+function initCropPlanning() {
+  const btnOpen = document.getElementById('btn-crop-planning');
+  const btnClose = document.getElementById('btn-close-modal');
+  const modal = document.getElementById('crop-modal');
+
+  btnOpen.addEventListener('click', async () => {
+    if (!state.selectedQuadrant) return;
+    
+    const slider = document.getElementById('timeline-slider');
+    const months = parseInt(slider.value, 10);
+    const dateStr = months === 0 ? dateToISO(new Date()) : dateToISO(offsetMonths(months));
+    
+    modal.classList.remove('hidden');
+    const listEl = document.getElementById('crop-list');
+    listEl.innerHTML = '<div class="loading-bar"><span class="loading-spinner"></span> Analysing environment...</div>';
+
+    try {
+      const url = `/api/crop-planning/${state.country.code}?lat=${state.selectedQuadrant.lat}&lon=${state.selectedQuadrant.lon}&date=${dateStr}`;
+      const crops = await apiGet(url);
+      
+      listEl.innerHTML = '';
+      crops.forEach(crop => {
+        const scoreColor = crop.score >= 70 ? '#2ed573' : crop.score >= 40 ? '#ffa502' : '#ff4757';
+        const item = document.createElement('div');
+        item.className = 'crop-item';
+        item.innerHTML = `
+          <div class="crop-img">${crop.icon}</div>
+          <div class="crop-info">
+            <span class="crop-name">${crop.name}</span>
+            <span class="crop-desc">${crop.desc}</span>
+            <div style="font-size: 11px; color: var(--text-m); margin-top: 4px;">${crop.analysis}</div>
+          </div>
+          <div class="crop-score-wrap">
+            <span class="crop-score-val" style="color: ${scoreColor}">${crop.score}%</span>
+            <div class="crop-score-bar">
+              <div class="crop-score-fill" style="width: ${crop.score}%; background: ${scoreColor}"></div>
+            </div>
+          </div>
+        `;
+        listEl.appendChild(item);
+      });
+    } catch (e) {
+      console.error('Crop planning error', e);
+      listEl.innerHTML = '<div class="info-desc">Error loading crop analysis.</div>';
+    }
+  });
+
+  btnClose.addEventListener('click', () => modal.classList.add('hidden'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('hidden'); });
 }
 
 // ===== Back buttons =====
@@ -540,6 +592,7 @@ async function boot() {
   await initScreen1();
   initScreen2();
   initTimeline();
+  initCropPlanning();
   initBackButtons();
 }
 

@@ -202,11 +202,31 @@
           <div class="quadrant-score-label" id="quadrant-score-label">Score</div>
         </div>
         <div id="quadrant-params" class="quadrant-params"></div>
+        <button id="btn-crop-planning" class="btn-primary btn-sm" style="margin-top: 12px; width: 100%;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px;"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+          Crop Planning
+        </button>
       </div>
     </div>
 
     <!-- Map -->
     <div id="map"></div>
+  </div>
+
+  <!-- Crop Planning Modal -->
+  <div id="crop-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Crop Sustainability Analysis</h2>
+        <button id="btn-close-modal" class="btn-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-subtitle">Sustainability scores based on soil, climate, and environment for this quadrant.</p>
+        <div id="crop-list" class="crop-list">
+          <!-- Crops will be injected here -->
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Timeline -->

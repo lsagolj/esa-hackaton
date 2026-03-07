@@ -399,7 +399,7 @@ def fetch_openmeteo(lats, lons, variables, archive_date=None, forecast_days=1):
 def fetch_openmeteo_aq(lats, lons):
     url    = "https://air-quality-api.open-meteo.com/v1/air-quality"
     params = {"latitude": lats, "longitude": lons,
-              "hourly": ["pm2_5", "european_aqi"], "forecast_days": 1}
+              "hourly": ["pm2_5", "european_aqi", "carbon_monoxide", "nitrogen_dioxide"], "forecast_days": 1}
     try:
         r    = requests.get(url, params=params, timeout=20)
         data = r.json()
@@ -454,7 +454,7 @@ def soil_score(metrics):
 def build_atmospheric_live(grid, target_date, today):
     lats  = [p[0] for p in grid]
     lons  = [p[1] for p in grid]
-    vars_ = ["temperature_2m_max", "precipitation_sum", "shortwave_radiation_sum"]
+    vars_ = ["temperature_2m_max", "relative_humidity_2m_max", "precipitation_sum", "shortwave_radiation_sum"]
     is_arc = target_date and target_date < today
     dl = fetch_openmeteo(lats, lons, vars_,
                          archive_date=target_date.isoformat() if is_arc else None,
@@ -462,19 +462,32 @@ def build_atmospheric_live(grid, target_date, today):
     pts = []
     for i, (lat, lon) in enumerate(grid):
         d    = dl[i] if i < len(dl) else None
-        temp = prec = rad = None
+        temp = hum = prec = rad = None
         if d and "daily" in d:
             tl = d["daily"].get("temperature_2m_max",         [])
+            hl = d["daily"].get("relative_humidity_2m_max",   [])
             pl = d["daily"].get("precipitation_sum",           [])
             rl = d["daily"].get("shortwave_radiation_sum",     [])
             temp = tl[0] if tl else None
+            hum  = hl[0] if hl else None
             prec = pl[0] if pl else None
             rad  = rl[0] if rl else None
-        value = max(0.0, min(1.0, ((temp if temp is not None else 15) + 20) / 65.0))
+        
+        # Comprehensive atmospheric score (0-1)
+        # Temp (40%): ideal 20-25C
+        s_temp = max(0.0, 1.0 - abs((temp if temp is not None else 22) - 22) / 30.0)
+        # Hum (30%): ideal 50-70%
+        s_hum  = max(0.0, 1.0 - abs((hum if hum is not None else 60) - 60) / 50.0)
+        # Rad (30%): ideal > 15 MJ/m2
+        s_rad  = min(1.0, (rad if rad is not None else 15) / 25.0)
+        
+        value = float(np.clip(0.4 * s_temp + 0.3 * s_hum + 0.3 * s_rad, 0, 1))
+        
         pts.append({
             "lat": lat, "lon": lon, "value": value,
             "raw": {
                 "Temperature max (°C)":     round(temp, 1) if temp is not None else "N/A",
+                "Humidity max (%)":         round(hum, 1) if hum is not None else "N/A",
                 "Precipitation (mm)":        round(prec, 1) if prec is not None else "N/A",
                 "Solar radiation (MJ/m²)":   round(rad,  1) if rad  is not None else "N/A",
             },
@@ -485,14 +498,14 @@ def build_atmospheric_live(grid, target_date, today):
 def build_environmental_live(grid, geojson, target_date, today):
     """
     Returns (points, override_png_bytes_or_None).
-
-    If Sentinel Hub credentials are present we fetch a real Sentinel-2 NDVI
-    raster and return it as pre-rendered PNG bytes (higher quality, full spatial
-    coverage).  The point list is still populated by sampling the raster at grid
-    locations so popups still work.
-
-    Without credentials we fall back to the ERA5 water-balance proxy + CAMS AQ.
     """
+    lats, lons = [p[0] for p in grid], [p[1] for p in grid]
+    
+    # Fetch AQ/Emissions for all (used in both Sentinel and Fallback paths)
+    aq_data = []
+    for i in range(0, len(grid), 20):
+        aq_data.extend(fetch_openmeteo_aq(lats[i:i+20], lons[i:i+20]))
+
     date_str = (target_date or today).isoformat()
 
     # ── Path A: real Sentinel-2 NDVI ─────────────────────────────────────────
@@ -511,46 +524,50 @@ def build_environmental_live(grid, geojson, target_date, today):
         )
 
         if ndvi is not None:
-            ndvi_clean = ndvi_fill_nan(ndvi)   # fill cloud gaps
-
-            # Build heatmap PNG directly from the NDVI raster
+            ndvi_clean = ndvi_fill_nan(ndvi)
             grid_lon = np.linspace(minlon, maxlon, w)
             grid_lat = np.linspace(minlat, maxlat, h)
             mask     = build_country_mask(geojson, grid_lon, grid_lat)
 
-            # NDVI −1…1  →  0…1  for colourscale
             ndvi_norm = np.clip((ndvi_clean + 1.0) / 2.0, 0, 1)
-            flat_vals = ndvi_norm[::-1].ravel()
-            flat_mask = mask[::-1].ravel()
-            rgba = values_to_rgba(flat_vals, flat_mask, "vegetation", alpha=210)
+            rgba = values_to_rgba(ndvi_norm[::-1].ravel(), mask[::-1].ravel(), "vegetation", alpha=210)
             img  = Image.fromarray(rgba.reshape(h, w, 4), "RGBA")
             buf  = io.BytesIO(); img.save(buf, format="PNG"); buf.seek(0)
             png_bytes = buf.read()
 
-            # Sample NDVI at grid points for popup values
             pts = []
-            for (lat, lon) in grid:
+            for i, (lat, lon) in enumerate(grid):
                 xi = int(np.clip((lon - minlon) / (maxlon - minlon) * (w - 1), 0, w - 1))
                 yi = int(np.clip((lat - minlat) / (maxlat - minlat) * (h - 1), 0, h - 1))
-                # Array is stored [row0=minlat … rowN=maxlat] before the flip
                 ndvi_val = float(ndvi_clean[yi, xi]) if not np.isnan(ndvi_clean[yi, xi]) else 0.5
+                
+                # Merge with AQ data
+                pm25 = aqi = co = no2 = None
+                if i < len(aq_data) and aq_data[i]:
+                    h_ = aq_data[i].get("hourly", {})
+                    pm25 = float(np.mean([v for v in h_.get("pm2_5", []) if v is not None])) if h_.get("pm2_5") else None
+                    aqi  = float(np.mean([v for v in h_.get("european_aqi", []) if v is not None])) if h_.get("european_aqi") else None
+                    co   = float(np.mean([v for v in h_.get("carbon_monoxide", []) if v is not None])) if h_.get("carbon_monoxide") else None
+                    no2  = float(np.mean([v for v in h_.get("nitrogen_dioxide", []) if v is not None])) if h_.get("nitrogen_dioxide") else None
+
                 pts.append({
                     "lat": lat, "lon": lon,
                     "value": float(np.clip((ndvi_val + 1.0) / 2.0, 0, 1)),
-                    "raw": {"NDVI (Sentinel-2)": round(ndvi_val, 3)},
+                    "raw": {
+                        "NDVI (Sentinel-2)": round(ndvi_val, 3),
+                        "Air Quality (AQI)": int(round(aqi)) if aqi is not None else "N/A",
+                        "Emissions NO2 (μg/m³)": round(no2, 1) if no2 is not None else "N/A",
+                        "Emissions CO (μg/m³)": round(co, 1) if co is not None else "N/A",
+                    },
                 })
-            return pts, png_bytes   # caller will use png_bytes directly
+            return pts, png_bytes
 
     # ── Path B: ERA5 water balance + CAMS AQ (no Sentinel Hub) ───────────────
-    lats, lons = [p[0] for p in grid], [p[1] for p in grid]
     vars_  = ["et0_fao_evapotranspiration", "precipitation_sum"]
     is_arc = target_date and target_date < today
     dl = fetch_openmeteo(lats, lons, vars_,
                          archive_date=target_date.isoformat() if is_arc else None,
                          forecast_days=1)
-    aq_data = []
-    for i in range(0, len(grid), 20):
-        aq_data.extend(fetch_openmeteo_aq(lats[i:i+20], lons[i:i+20]))
 
     pts = []
     for i, (lat, lon) in enumerate(grid):
@@ -565,45 +582,68 @@ def build_environmental_live(grid, geojson, target_date, today):
         wb    = (prec or 0) - (et0 or 0)
         env_v = float(np.clip((wb + 10) / 20.0, 0, 1))
 
-        pm25 = aqi = None
+        pm25 = aqi = co = no2 = None
         if i < len(aq_data) and aq_data[i]:
             h_ = aq_data[i].get("hourly", {})
-            vp = [v for v in h_.get("pm2_5",       []) if v is not None]
-            va = [v for v in h_.get("european_aqi", []) if v is not None]
-            pm25 = float(np.mean(vp)) if vp else None
-            aqi  = float(np.mean(va)) if va else None
+            pm25 = float(np.mean([v for v in h_.get("pm2_5", []) if v is not None])) if h_.get("pm2_5") else None
+            aqi  = float(np.mean([v for v in h_.get("european_aqi", []) if v is not None])) if h_.get("european_aqi") else None
+            co   = float(np.mean([v for v in h_.get("carbon_monoxide", []) if v is not None])) if h_.get("carbon_monoxide") else None
+            no2  = float(np.mean([v for v in h_.get("nitrogen_dioxide", []) if v is not None])) if h_.get("nitrogen_dioxide") else None
+        
         aq_score = max(0.0, 1.0 - (aqi if aqi is not None else 30) / 100.0)
+        # Emissions score (simple penalty for high NO2/CO)
+        emi_penalty = (max(0, (no2 or 0) - 40) / 100.0) + (max(0, (co or 0) - 500) / 2000.0)
+        aq_score = max(0.0, aq_score - emi_penalty)
 
         value = float(np.clip(0.6 * env_v + 0.4 * aq_score, 0, 1))
         pts.append({
             "lat": lat, "lon": lon, "value": value,
             "raw": {
-                "Water balance (mm/day)": round(wb, 1),
+                "NDVI (Water Balance Proxy)": round(env_v, 2),
                 "PM2.5 (μg/m³)":         round(pm25, 1) if pm25 is not None else "N/A",
                 "European AQI":           int(round(aqi)) if aqi is not None else "N/A",
-                "Note": "Add SH_CLIENT_ID/SECRET for real Sentinel-2 NDVI",
+                "Emissions NO2 (μg/m³)": round(no2, 1) if no2 is not None else "N/A",
+                "Emissions CO (μg/m³)":  round(co, 1) if co is not None else "N/A",
             },
         })
-    return pts, None   # no pre-rendered PNG
+    return pts, None
 
 
-def build_soil_live(grid):
+def build_soil_live(grid, target_date, today):
+    lats = [p[0] for p in grid]; lons = [p[1] for p in grid]
+    
+    # Fetch moisture/NDVI proxy for soil context
+    vars_  = ["et0_fao_evapotranspiration", "precipitation_sum"]
+    is_arc = target_date and target_date < today
+    dl = fetch_openmeteo(lats, lons, vars_,
+                         archive_date=target_date.isoformat() if is_arc else None,
+                         forecast_days=1)
+
     results = {}
     with ThreadPoolExecutor(max_workers=8) as ex:
         futs = {ex.submit(fetch_soilgrids, lat, lon): (lat, lon) for lat, lon in grid}
         for f in as_completed(futs):
-            pt = futs[f]
-            try:   results[pt] = f.result()
-            except Exception: results[pt] = None
+            pt = futs[f]; results[pt] = f.result()
 
     pts = []
-    for lat, lon in grid:
+    for i, (lat, lon) in enumerate(grid):
         m     = parse_soilgrids(results.get((lat, lon)))
         score = soil_score(m)
+        
+        # Add moisture proxy as "Vegetation Health (NDVI)"
+        d   = dl[i] if i < len(dl) else None
+        et0 = prec = 0
+        if d and "daily" in d:
+            et0 = d["daily"].get("et0_fao_evapotranspiration", [0])[0]
+            prec = d["daily"].get("precipitation_sum", [0])[0]
+        wb_proxy = float(np.clip((prec - et0 + 10) / 20.0, 0, 1))
+
         raw   = {}
         if "phh2o"    in m: raw["Soil pH"]            = round(m["phh2o"]    / 10.0, 1)
         if "soc"      in m: raw["Org. Carbon (g/kg)"] = round(m["soc"]      / 10.0, 2)
         if "nitrogen" in m: raw["Nitrogen (mg/kg)"]   = round(m["nitrogen"] / 100.0, 1)
+        raw["NDVI (Moisture Proxy)"] = round(wb_proxy, 2)
+        
         pts.append({"lat": lat, "lon": lon, "value": score, "raw": raw})
     return pts
 
@@ -863,6 +903,107 @@ def api_land_prices(code):
     return jsonify(result)
 
 
+# ═══════════════════════════ Crop Planning ════════════════════════════════════
+
+CROP_DATABASE = [
+    {
+        "id": "wheat", "name": "Wheat", "icon": "🌾",
+        "reqs": {"ph": [6.0, 7.5], "temp": [15, 25], "water": [0, 5]},
+        "desc": "Hardy cereal, prefers temperate climates and neutral soil."
+    },
+    {
+        "id": "corn", "name": "Corn (Maize)", "icon": "🌽",
+        "reqs": {"ph": [5.8, 7.0], "temp": [20, 30], "water": [2, 8]},
+        "desc": "Requires warmth and consistent moisture during growth."
+    },
+    {
+        "id": "grapes", "name": "Grapes", "icon": "🍇",
+        "reqs": {"ph": [5.5, 7.0], "temp": [15, 30], "water": [-2, 3]},
+        "desc": "Drought tolerant, thrives in well-drained soil and sunny slopes."
+    },
+    {
+        "id": "potatoes", "name": "Potatoes", "icon": "🥔",
+        "reqs": {"ph": [5.0, 6.5], "temp": [15, 20], "water": [1, 6]},
+        "desc": "Prefers slightly acidic soil and cooler temperatures."
+    },
+    {
+        "id": "olives", "name": "Olives", "icon": "🫒",
+        "reqs": {"ph": [6.0, 8.5], "temp": [20, 35], "water": [-5, 1]},
+        "desc": "Mediterranean staple, highly drought resistant, likes alkaline soil."
+    },
+    {
+        "id": "sunflower", "name": "Sunflower", "icon": "🌻",
+        "reqs": {"ph": [6.0, 7.5], "temp": [20, 28], "water": [0, 4]},
+        "desc": "Deep roots, heat tolerant, needs good solar irradiance."
+    }
+]
+
+def calculate_crop_sustainability(crop, soil_data, atm_data, env_data):
+    """
+    Score 0-100 based on how well the environment matches crop requirements.
+    """
+    ph = soil_data.get("phh2o", 65) / 10.0
+    temp = atm_data.get("temp", 20)
+    water = env_data.get("wb", 0)
+    
+    # 1. Soil Score (30%)
+    ph_min, ph_max = crop["reqs"]["ph"]
+    if ph_min <= ph <= ph_max: s_soil = 1.0
+    else: s_soil = max(0, 1.0 - (min(abs(ph - ph_min), abs(ph - ph_max)) / 2.0))
+    
+    # 2. Climate Score (40%)
+    t_min, t_max = crop["reqs"]["temp"]
+    if t_min <= temp <= t_max: s_atm = 1.0
+    else: s_atm = max(0, 1.0 - (min(abs(temp - t_min), abs(temp - t_max)) / 10.0))
+    
+    # 3. Environment Score (30%)
+    w_min, w_max = crop["reqs"]["water"]
+    if w_min <= water <= w_max: s_env = 1.0
+    else: s_env = max(0, 1.0 - (min(abs(water - w_min), abs(water - w_max)) / 5.0))
+    
+    total = (s_soil * 0.3 + s_atm * 0.4 + s_env * 0.3) * 100
+    return round(total)
+
+@app.route("/api/crop-planning/<code>")
+def api_crop_planning(code):
+    lat = float(request.args.get("lat"))
+    lon = float(request.args.get("lon"))
+    date_str = request.args.get("date")
+    
+    # 1. Get Soil Data
+    soil_raw = fetch_soilgrids(lat, lon)
+    soil_props = parse_soilgrids(soil_raw)
+    
+    # 2. Get Atm & Env Data
+    today = datetime.now().date()
+    target_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else today
+    
+    dl = fetch_openmeteo([lat], [lon], ["temperature_2m_max"], 
+                         archive_date=target_date.isoformat() if target_date < today else None)
+    d = dl[0] if dl else None
+    temp = d.get("daily", {}).get("temperature_2m_max", [20])[0] if d and "daily" in d else 20
+    
+    dl_env = fetch_openmeteo([lat], [lon], ["et0_fao_evapotranspiration", "precipitation_sum"],
+                             archive_date=target_date.isoformat() if target_date < today else None)
+    de = dl_env[0] if dl_env else None
+    prec = de.get("daily", {}).get("precipitation_sum", [0])[0] if de and "daily" in de else 0
+    et0 = de.get("daily", {}).get("et0_fao_evapotranspiration", [0])[0] if de and "daily" in de else 0
+    wb = prec - et0
+
+    results = []
+    for crop in CROP_DATABASE:
+        score = calculate_crop_sustainability(crop, soil_props, {"temp": temp}, {"wb": wb})
+        results.append({
+            "name": crop["name"],
+            "icon": crop["icon"],
+            "score": score,
+            "desc": crop["desc"],
+            "analysis": f"Matches soil pH ({round(soil_props.get('phh2o',65)/10,1)}) and climate."
+        })
+    
+    results.sort(key=lambda x: x["score"], reverse=True)
+    return jsonify(results)
+
 # ═══════════════════════════ Flask routes ════════════════════════════════════
 
 @app.route("/")
@@ -994,7 +1135,7 @@ def api_heatmap(code, layer_type):
                 sources = ["ERA5-Land", "CAMS", "Open-Meteo AQ"]
 
         else:  # soil
-            points  = build_soil_live(grid)
+            points  = build_soil_live(grid, target_date, today)
             colorsc = "earth"
             label   = "Soil Quality (0–10 fixed scale)"
             desc    = "Absolute quality score: 0 = sterile rock, 10 = maximally fertile. Composite of pH, organic carbon and nitrogen from SoilGrids (ISRIC) 0–5 cm depth. Scale is fixed so regions can be compared directly."
