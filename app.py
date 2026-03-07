@@ -2,7 +2,7 @@ import io
 import os
 import json
 import base64
-from flask import Flask, jsonify, render_template, request, abort
+from flask import Flask, jsonify, render_template, request, abort, send_from_directory
 import requests
 import numpy as np
 from shapely.geometry import Point, shape
@@ -1009,6 +1009,11 @@ def api_crop_planning(code):
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/about")
+def about():
+    return send_from_directory("website", "index.html")
 
 
 @app.route("/api/countries")

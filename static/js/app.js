@@ -190,7 +190,7 @@ async function initScreen1() {
     showScreen('screen-2');
   });
 
-  document.getElementById('btn-about').addEventListener('click', () => showScreen('screen-4'));
+  document.getElementById('btn-about').addEventListener('click', () => window.open('/about', '_blank'));
 }
 
 // ===== Screen 4 (About) =====
