@@ -7,7 +7,7 @@ import requests
 import numpy as np
 from shapely.geometry import Point, shape
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta
+from datetime import datetime
 from PIL import Image
 from scipy.interpolate import griddata
 from scipy.ndimage import gaussian_filter
@@ -106,6 +106,12 @@ _land_price_cache = {}  # { "CODE_YEAR": result }
 
 EUROSTAT_API = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data"
 
+# ISO-3166 alpha-2 → Eurostat geo prefix (differ for UK and Greece)
+_EUROSTAT_GEO_PREFIX = {
+    "GB": "UK",   # United Kingdom: ISO=GB, Eurostat=UK
+    "GR": "EL",   # Greece: ISO=GR, Eurostat=EL
+}
+
 
 # ═══════════════════════════ ML helpers ═══════════════════════════════════════
 
@@ -141,12 +147,26 @@ def ml_points(code, layer_type, target_date):
     lons   = data["lons"].tolist()
     values = data[layer_type][:, idx]
 
+    def _raw_for(layer, v):
+        """Convert normalised 0-1 ML value back to human-readable units."""
+        if layer == "atmospheric":
+            temp_c = v * 65.0 - 20.0          # inverse of (temp+20)/65
+            return {"Temperature max (°C)": round(temp_c, 1),
+                    "Note": "ML forecast 2026–2050"}
+        if layer == "environmental":
+            wb = v * 20.0 - 10.0               # inverse of (wb+10)/20
+            return {"Water balance (mm/day)": round(wb, 2),
+                    "Note": "ML forecast 2026–2050"}
+        # soil: composite 0-1 score — no simple inverse
+        return {"Soil Quality Score": round(v, 3),
+                "Note": "ML forecast 2026–2050"}
+
     points = [
         {
             "lat":   float(lats[i]),
             "lon":   float(lons[i]),
             "value": float(np.clip(values[i], 0.0, 1.0)),
-            "raw":   {"ML prediction": f"{float(values[i]*100):.0f}%"},
+            "raw":   _raw_for(layer_type, float(values[i])),
         }
         for i in range(len(lats))
     ]
@@ -316,11 +336,22 @@ def generate_heatmap_png(points, geojson, colorscale_name):
     src_vals_stretched = np.clip((src_vals - v_lo) / (v_hi - v_lo), 0.0, 1.0)
 
     # ── Interpolate on stretched values ─────────────────────────────────────
-    gv = griddata((src_lons, src_lats), src_vals_stretched, (glon, glat), method="cubic")
+    # cubic needs ≥4 non-collinear points; linear needs ≥3; nearest works with ≥1.
+    n_pts = len(src_lons)
+    if n_pts >= 4:
+        try:
+            gv = griddata((src_lons, src_lats), src_vals_stretched, (glon, glat), method="cubic")
+        except Exception:
+            gv = np.full(glon.shape, np.nan)
+    else:
+        gv = np.full(glon.shape, np.nan)
     nans = np.isnan(gv)
-    if nans.any():
-        gv[nans] = griddata((src_lons, src_lats), src_vals_stretched,
-                            (glon[nans], glat[nans]), method="linear")
+    if nans.any() and n_pts >= 3:
+        try:
+            gv[nans] = griddata((src_lons, src_lats), src_vals_stretched,
+                                (glon[nans], glat[nans]), method="linear")
+        except Exception:
+            pass
     nans = np.isnan(gv)
     if nans.any():
         gv[nans] = griddata((src_lons, src_lats), src_vals_stretched,
@@ -668,9 +699,10 @@ def parse_eurostat_land_prices(country_code, year):
         agri_idx  = pick_idx("agriprod",  "ARA",     0)
         time_idx  = time_index[yr]
 
+        eurostat_prefix = _EUROSTAT_GEO_PREFIX.get(country_code.upper(), country_code.upper())
         result = {}
         for geo_code, geo_idx in geo_index.items():
-            if not geo_code.upper().startswith(country_code.upper()):
+            if not geo_code.upper().startswith(eurostat_prefix):
                 continue
             flat = (freq_idx * strides.get("freq",     0)
                     + unit_idx  * strides.get("unit",     0)
@@ -711,14 +743,15 @@ def get_nuts_centroid(geo_code, geo_label, country_name):
     params  = {"q": f"{geo_label}, {country_name}", "format": "json", "limit": 1}
     try:
         import time as _time
-        _time.sleep(0.5)   # Nominatim 1-req/s policy
+        _time.sleep(1.1)   # Nominatim policy: max 1 req/s
         r = requests.get("https://nominatim.openstreetmap.org/search",
                          params=params, headers=headers, timeout=15)
-        hits = r.json()
-        if hits:
-            pt = (float(hits[0]["lat"]), float(hits[0]["lon"]))
-            _nuts_centroid_cache[geo_code] = pt
-            return pt
+        if r.status_code == 200 and r.content:
+            hits = r.json()
+            if hits:
+                pt = (float(hits[0]["lat"]), float(hits[0]["lon"]))
+                _nuts_centroid_cache[geo_code] = pt
+                return pt
     except Exception as e:
         print(f"Nominatim NUTS error for {geo_code}: {e}")
 
@@ -887,8 +920,10 @@ def api_heatmap(code, layer_type):
         except ValueError:
             pass
 
-    # ── Route: ML models for far-future dates (> 14 days ahead) ──────────────
-    far_future = target_date and target_date > today + timedelta(days=14)
+    # ── Route: ML models for 2026+ (actual ERA5 data covers 2000–2025) ────────
+    # Dates from 2000–2025 use the ERA5 archive (real measurements).
+    # Dates from 2026–2050 use the pre-trained trend+seasonal ML models.
+    far_future = target_date and target_date.year >= 2026
     use_ml     = False
     png_override = None   # may be overwritten by Sentinel Hub path
 
@@ -934,9 +969,9 @@ def api_heatmap(code, layer_type):
     else:
         # ML metadata
         layer_meta = {
-            "atmospheric":   ("thermal",    "Temperature (°C)",            "ML forecast — trend+seasonal model trained on ERA5 2000–2024"),
-            "environmental": ("vegetation", "Environmental Health Index",  "ML forecast — water balance (precip−ET₀) trend trained on ERA5 2000–2024"),
-            "soil":          ("earth",      "Soil Quality Index",          "ML forecast — SoilGrids baseline modulated by ERA5 moisture trend"),
+            "atmospheric":   ("thermal",    "Temperature (°C)",            "ML forecast 2026–2050 — trend+seasonal model trained on ERA5 actual data 2000–2025"),
+            "environmental": ("vegetation", "Environmental Health Index",  "ML forecast 2026–2050 — water balance (precip−ET₀) trend trained on ERA5 actual data 2000–2025"),
+            "soil":          ("earth",      "Soil Quality Index",          "ML forecast 2026–2050 — SoilGrids baseline modulated by ERA5 moisture trend (trained 2000–2025)"),
         }
         colorsc, label, desc = layer_meta[layer_type]
         sources = ["ERA5 trend model", "SoilGrids baseline", "Open-Meteo (training data)"]

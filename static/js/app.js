@@ -49,12 +49,32 @@ function offsetDate(days) {
   d.setDate(d.getDate() + days);
   return d;
 }
+function offsetMonths(months) {
+  const d = new Date();
+  d.setDate(1); // avoid month-end overflow (e.g. Jan 31 + 1 month)
+  d.setMonth(d.getMonth() + months);
+  return d;
+}
 function formatDate(d) {
   if (d.toDateString() === new Date().toDateString()) return 'Today';
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function dateToISO(d) {
   return d.toISOString().slice(0, 10);
+}
+
+// ===== Grid helpers =====
+function computeHalfCellSizes(points) {
+  function medianGap(sorted) {
+    if (sorted.length < 2) return 1.0;
+    const gaps = sorted.slice(1).map((v, i) => v - sorted[i]).filter(g => g > 0);
+    if (!gaps.length) return 1.0;
+    gaps.sort((a, b) => a - b);
+    return gaps[Math.floor(gaps.length / 2)];
+  }
+  const lats = [...new Set(points.map(p => p.lat))].sort((a, b) => a - b);
+  const lons = [...new Set(points.map(p => p.lon))].sort((a, b) => a - b);
+  return { dlat: medianGap(lats) / 2, dlon: medianGap(lons) / 2 };
 }
 
 // ===== Screen transitions =====
@@ -223,8 +243,8 @@ function buildSidebar() {
   lpBtn.classList.remove('active');
   lpBtn.onclick = () => {
     const slider = document.getElementById('timeline-slider');
-    const days   = parseInt(slider.value, 10);
-    const year   = offsetDate(days).getFullYear();
+    const months = parseInt(slider.value, 10);
+    const year   = offsetMonths(months).getFullYear();
     toggleLandPrice(year);
   };
 
@@ -298,17 +318,20 @@ function renderLayer(key, data) {
   const overlay = L.imageOverlay(data.image, data.bounds, { opacity: 0.82, interactive: false });
   state.overlays[key] = overlay;
 
-  // 2) Invisible circle markers at each data point — click updates sidebar quadrant panel
+  // 2) Visible grid quadrant rectangles — click updates sidebar quadrant panel
+  const { dlat, dlon } = computeHalfCellSizes(data.points);
   const popupGrp = L.layerGroup();
   data.points.forEach(pt => {
-    const marker = L.circleMarker([pt.lat, pt.lon], {
-      radius: 12, fillOpacity: 0, opacity: 0, interactive: true,
-    });
-    marker.on('click', () => {
-      // Only update quadrant if this is the active layer
+    const rect = L.rectangle(
+      [[pt.lat - dlat, pt.lon - dlon], [pt.lat + dlat, pt.lon + dlon]],
+      { color: 'rgba(255,255,255,0.3)', weight: 0.5, fillOpacity: 0, interactive: true }
+    );
+    rect.on('click', () => {
       if (key === state.activeLayer) updateQuadrantInfo(key, pt);
     });
-    popupGrp.addLayer(marker);
+    rect.on('mouseover', function () { this.setStyle({ fillColor: '#ffffff', fillOpacity: 0.12 }); });
+    rect.on('mouseout',  function () { this.setStyle({ fillOpacity: 0 }); });
+    popupGrp.addLayer(rect);
   });
   state.popupGroups[key] = popupGrp;
 }
@@ -385,19 +408,23 @@ function renderLandPriceLayer(data) {
   state.landPriceOverlay = L.imageOverlay(data.image, data.bounds, { opacity: 0.75, interactive: false });
   state.landPriceOverlay.addTo(state.map);
 
+  const { dlat: lpDlat, dlon: lpDlon } = computeHalfCellSizes(data.points);
   const grp = L.layerGroup();
   data.points.forEach(pt => {
-    const marker = L.circleMarker([pt.lat, pt.lon], {
-      radius: 12, fillOpacity: 0, opacity: 0, interactive: true,
-    });
+    const rect = L.rectangle(
+      [[pt.lat - lpDlat, pt.lon - lpDlon], [pt.lat + lpDlat, pt.lon + lpDlon]],
+      { color: 'rgba(255,220,100,0.5)', weight: 0.8, fillOpacity: 0, interactive: true }
+    );
     let html = `<div class="popup-title">${data.label}</div>`;
     if (pt.raw) {
       Object.entries(pt.raw).forEach(([k, v]) => {
         html += `<div class="popup-row"><span class="popup-key">${k}</span><span class="popup-val">${v}</span></div>`;
       });
     }
-    marker.bindPopup(html);
-    grp.addLayer(marker);
+    rect.bindPopup(html);
+    rect.on('mouseover', function () { this.setStyle({ fillColor: '#ffd700', fillOpacity: 0.15 }); });
+    rect.on('mouseout',  function () { this.setStyle({ fillOpacity: 0 }); });
+    grp.addLayer(rect);
   });
   grp.addTo(state.map);
   state.landPriceGroup = grp;
@@ -466,17 +493,23 @@ function initTimeline() {
   const slider    = document.getElementById('timeline-slider');
   const dateLabel = document.getElementById('timeline-date');
 
+  // Cover 2000-01 through 2050-12 in monthly steps
+  const now = new Date();
+  slider.min   = (2000 - now.getFullYear()) * 12 - now.getMonth();         // months to 2000-01
+  slider.max   = (2050 - now.getFullYear()) * 12 + (11 - now.getMonth());  // months to 2050-12
+  slider.value = 0;
+
   slider.addEventListener('input', () => {
-    const days = parseInt(slider.value, 10);
-    dateLabel.textContent = formatDate(offsetDate(days));
+    const months = parseInt(slider.value, 10);
+    dateLabel.textContent = months === 0 ? 'Today' : formatDate(offsetMonths(months));
 
     clearTimeout(timelineTimer);
     timelineTimer = setTimeout(async () => {
-      const dateStr = days === 0 ? null : dateToISO(offsetDate(days));
-      const year    = offsetDate(days).getFullYear();
+      const dateStr = months === 0 ? null : dateToISO(offsetMonths(months));
+      const year    = offsetMonths(months).getFullYear();
       for (const key of state.layers) {
         // SoilGrids has no time series — skip time changes for soil
-        if (key === 'soil' && days !== 0) continue;
+        if (key === 'soil' && months !== 0) continue;
         await loadLayerData(key, dateStr);
       }
       // Reload land prices if overlay is active and year changed

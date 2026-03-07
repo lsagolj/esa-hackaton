@@ -29,7 +29,7 @@ import config
 # ─────────────────────────── Config ───────────────────────────────────────────
 MODELS_DIR    = "models"
 ERA5_START    = "2000-01-01"
-ERA5_END      = "2024-12-31"
+ERA5_END      = "2025-12-31"
 PRED_END_YEAR = 2050
 GRID_N        = 25          # grid points per country (coarser than display grid)
 
@@ -190,8 +190,8 @@ def _fetch_era5_via_cds(lats, lons):
 
     print(f"    Using CDS API (UID {config.CDS_UID}) for ERA5 data...")
 
-    # Build month list 2000-01 to 2024-12
-    months = [(y, m) for y in range(2000, 2025) for m in range(1, 13)]
+    # Build month list 2000-01 to 2025-12
+    months = [(y, m) for y in range(2000, 2026) for m in range(1, 13)]
     cds_vars = [
         "2m_temperature",
         "total_precipitation",
@@ -448,7 +448,8 @@ def main():
 
     print(f"ESA Agriculture Advisor — Training pipeline")
     print(f"Countries : {total}")
-    print(f"Period    : 2000-01 → 2050-12  ({N_MONTHS} months)")
+    print(f"Training  : 2000-01 → 2025-12  (actual ERA5 data)")
+    print(f"Prediction: 2026-01 → 2050-12  ({N_MONTHS} months total in model)")
     print(f"Models dir: {os.path.abspath(MODELS_DIR)}\n")
 
     t_start = time.time()
