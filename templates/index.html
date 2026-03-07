@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESA Agriculture Advisor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+
+<!-- ===== SCREEN 1: Country Selection ===== -->
+<div id="screen-1" class="screen active">
+  <div class="s1-bg"></div>
+  <div class="s1-content">
+    <div class="s1-logo">
+      <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+        <circle cx="24" cy="24" r="22" stroke="#00b4d8" stroke-width="2"/>
+        <ellipse cx="24" cy="24" rx="10" ry="22" stroke="#00b4d8" stroke-width="1.5"/>
+        <line x1="2" y1="24" x2="46" y2="24" stroke="#00b4d8" stroke-width="1.5"/>
+        <circle cx="24" cy="24" r="4" fill="#00b4d8"/>
+      </svg>
+      <span class="s1-logo-text">ESA</span>
+    </div>
+    <h1 class="s1-title">Agriculture Advisor</h1>
+    <p class="s1-subtitle">Soil quality and agricultural potential analysis<br>powered by ESA satellite data</p>
+
+    <div class="s1-search-wrap">
+      <div class="s1-search-box">
+        <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input type="text" id="country-input" placeholder="Search for a European country..." autocomplete="off" spellcheck="false" />
+        <button id="btn-clear" class="btn-clear hidden" aria-label="Clear">&#x2715;</button>
+      </div>
+      <div id="country-dropdown" class="dropdown hidden"></div>
+    </div>
+
+    <button id="btn-to-screen2" class="btn-primary" disabled>
+      Analyse country
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+    </button>
+
+    <div class="s1-data-sources">
+      <span>Data sources:</span>
+      <span class="badge">Sentinel-1</span>
+      <span class="badge">Sentinel-2</span>
+      <span class="badge">Sentinel-3</span>
+      <span class="badge">SoilGrids</span>
+      <span class="badge">Copernicus CDS</span>
+    </div>
+  </div>
+</div>
+
+<!-- ===== SCREEN 2: Layer Selection ===== -->
+<div id="screen-2" class="screen hidden">
+  <div class="s2-header">
+    <button id="btn-back-1" class="btn-back">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      Back
+    </button>
+    <div class="s2-header-country">
+      <div class="s2-header-label">Analysing</div>
+      <div id="s2-country-name" class="s2-header-value">—</div>
+    </div>
+  </div>
+
+  <div class="s2-body">
+    <h2 class="s2-title">Select Analysis Layers</h2>
+    <p class="s2-desc">Choose which heat maps to generate. Each selected layer will be available on the map view.</p>
+
+    <div class="layer-grid">
+
+      <label class="layer-card" for="layer-atmospheric">
+        <input type="checkbox" id="layer-atmospheric" value="atmospheric" class="layer-cb" />
+        <div class="layer-card-inner">
+          <div class="layer-icon atm-icon">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 6v6l4 2"/>
+            </svg>
+          </div>
+          <div class="layer-info">
+            <h3>Atmospheric State</h3>
+            <p>Temperature, precipitation, solar irradiance from meteorological reanalysis</p>
+            <div class="layer-tags">
+              <span>Sentinel-3</span><span>ERA5</span><span>Open-Meteo</span>
+            </div>
+          </div>
+          <div class="layer-check">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+        </div>
+      </label>
+
+      <label class="layer-card" for="layer-environmental">
+        <input type="checkbox" id="layer-environmental" value="environmental" class="layer-cb" />
+        <div class="layer-card-inner">
+          <div class="layer-icon env-icon">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M12 22s8-6 8-12a8 8 0 0 0-16 0c0 6 8 12 8 12z"/><circle cx="12" cy="10" r="3"/>
+            </svg>
+          </div>
+          <div class="layer-info">
+            <h3>Environmental Health</h3>
+            <p>NDVI vegetation index, air quality (PM2.5), emission levels</p>
+            <div class="layer-tags">
+              <span>Sentinel-2</span><span>CAMS</span><span>Open-Meteo AQ</span>
+            </div>
+          </div>
+          <div class="layer-check">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+        </div>
+      </label>
+
+      <label class="layer-card" for="layer-soil">
+        <input type="checkbox" id="layer-soil" value="soil" class="layer-cb" />
+        <div class="layer-card-inner">
+          <div class="layer-icon soil-icon">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M3 20h18"/><path d="M5 20V10c0-3 3-6 7-6s7 3 7 6v10"/><path d="M9 20v-6"/><path d="M15 20v-6"/>
+            </svg>
+          </div>
+          <div class="layer-info">
+            <h3>Soil Quality</h3>
+            <p>Soil pH, organic carbon (SOM), nitrogen content at 0–5 cm depth</p>
+            <div class="layer-tags">
+              <span>SoilGrids (ISRIC)</span><span>Sentinel-1</span>
+            </div>
+          </div>
+          <div class="layer-check">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+        </div>
+      </label>
+
+    </div>
+
+    <button id="btn-to-screen3" class="btn-primary" disabled>
+      Generate maps
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+    </button>
+  </div>
+</div>
+
+<!-- ===== SCREEN 3: Map View ===== -->
+<div id="screen-3" class="screen hidden">
+  <div class="s3-header">
+    <button id="btn-back-2" class="btn-back">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      Back
+    </button>
+    <div id="s3-country-name" class="s3-title">—</div>
+    <div id="loading-bar" class="loading-bar hidden">
+      <span class="loading-spinner"></span>
+      <span id="loading-text">Loading…</span>
+    </div>
+  </div>
+
+  <div class="s3-body">
+    <!-- Sidebar -->
+    <div class="map-sidebar">
+      <div class="sidebar-section">
+        <div class="sidebar-label">Active Layer</div>
+        <div id="active-layers" class="active-layers-list"></div>
+      </div>
+
+      <div class="sidebar-section" id="legend-section" style="display:none">
+        <div class="sidebar-label" id="legend-title">Legend</div>
+        <div class="legend-gradient-bar" id="legend-gradient"></div>
+        <div class="legend-labels">
+          <span id="legend-low">Low</span>
+          <span id="legend-high">High</span>
+        </div>
+      </div>
+
+      <div class="sidebar-section" id="info-section" style="display:none">
+        <div class="sidebar-label">Data Source</div>
+        <div id="info-sources" class="info-tags"></div>
+        <div id="info-desc" class="info-desc"></div>
+      </div>
+    </div>
+
+    <!-- Map -->
+    <div id="map"></div>
+  </div>
+
+  <!-- Timeline -->
+  <div class="timeline-wrap">
+    <div class="timeline-era-labels">
+      <span>Past (2 years)</span>
+      <span>Present</span>
+      <span>Forecast (6 months)</span>
+    </div>
+    <div class="timeline-slider-row">
+      <input type="range" id="timeline-slider" min="-730" max="180" value="0" step="1" />
+    </div>
+    <div id="timeline-date" class="timeline-date">Today</div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

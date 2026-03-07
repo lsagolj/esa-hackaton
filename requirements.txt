@@ -1,0 +1,6 @@
+flask
+requests
+numpy
+shapely
+scipy
+pillow
