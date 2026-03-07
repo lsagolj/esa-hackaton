@@ -13,6 +13,9 @@ from scipy.interpolate import griddata
 from scipy.ndimage import gaussian_filter
 from matplotlib.path import Path as MplPath
 
+import config
+from data.sentinelhub_client import get_ndvi_raster, ndvi_fill_nan
+
 app = Flask(__name__)
 
 MODELS_DIR = "models"
@@ -378,15 +381,73 @@ def build_atmospheric_live(grid, target_date, today):
     return pts
 
 
-def build_environmental_live(grid, target_date, today):
+def build_environmental_live(grid, geojson, target_date, today):
+    """
+    Returns (points, override_png_bytes_or_None).
+
+    If Sentinel Hub credentials are present we fetch a real Sentinel-2 NDVI
+    raster and return it as pre-rendered PNG bytes (higher quality, full spatial
+    coverage).  The point list is still populated by sampling the raster at grid
+    locations so popups still work.
+
+    Without credentials we fall back to the ERA5 water-balance proxy + CAMS AQ.
+    """
+    date_str = (target_date or today).isoformat()
+
+    # ── Path A: real Sentinel-2 NDVI ─────────────────────────────────────────
+    if config.has_sentinelhub():
+        geom = shape(geojson)
+        minlon, minlat, maxlon, maxlat = geom.bounds
+        aspect = (maxlon - minlon) / max(maxlat - minlat, 0.001)
+        w = int(np.clip(500 * min(aspect, 3.0), 150, 800))
+        h = int(np.clip(500 / max(aspect, 0.33), 150, 800))
+
+        ndvi = get_ndvi_raster(
+            bbox_wgs84=(minlon, minlat, maxlon, maxlat),
+            date_str=date_str,
+            width=w, height=h,
+            client_id=config.SH_CLIENT_ID,
+            client_secret=config.SH_CLIENT_SECRET,
+        )
+
+        if ndvi is not None:
+            ndvi_clean = ndvi_fill_nan(ndvi)   # fill cloud gaps
+
+            # Build heatmap PNG directly from the NDVI raster
+            grid_lon = np.linspace(minlon, maxlon, w)
+            grid_lat = np.linspace(minlat, maxlat, h)
+            mask     = build_country_mask(geojson, grid_lon, grid_lat)
+
+            # NDVI −1…1  →  0…1  for colourscale
+            ndvi_norm = np.clip((ndvi_clean + 1.0) / 2.0, 0, 1)
+            flat_vals = ndvi_norm[::-1].ravel()
+            flat_mask = mask[::-1].ravel()
+            rgba = values_to_rgba(flat_vals, flat_mask, "vegetation", alpha=210)
+            img  = Image.fromarray(rgba.reshape(h, w, 4), "RGBA")
+            buf  = io.BytesIO(); img.save(buf, format="PNG"); buf.seek(0)
+            png_bytes = buf.read()
+
+            # Sample NDVI at grid points for popup values
+            pts = []
+            for (lat, lon) in grid:
+                xi = int(np.clip((lon - minlon) / (maxlon - minlon) * (w - 1), 0, w - 1))
+                yi = int(np.clip((lat - minlat) / (maxlat - minlat) * (h - 1), 0, h - 1))
+                # Array is stored [row0=minlat … rowN=maxlat] before the flip
+                ndvi_val = float(ndvi_clean[yi, xi]) if not np.isnan(ndvi_clean[yi, xi]) else 0.5
+                pts.append({
+                    "lat": lat, "lon": lon,
+                    "value": float(np.clip((ndvi_val + 1.0) / 2.0, 0, 1)),
+                    "raw": {"NDVI (Sentinel-2)": round(ndvi_val, 3)},
+                })
+            return pts, png_bytes   # caller will use png_bytes directly
+
+    # ── Path B: ERA5 water balance + CAMS AQ (no Sentinel Hub) ───────────────
     lats, lons = [p[0] for p in grid], [p[1] for p in grid]
-    # Fetch ET0 + precip from ERA5 as NDVI proxy (same variables as training)
-    vars_ = ["et0_fao_evapotranspiration", "precipitation_sum"]
+    vars_  = ["et0_fao_evapotranspiration", "precipitation_sum"]
     is_arc = target_date and target_date < today
     dl = fetch_openmeteo(lats, lons, vars_,
                          archive_date=target_date.isoformat() if is_arc else None,
                          forecast_days=1)
-    # AQ: always current
     aq_data = []
     for i in range(0, len(grid), 20):
         aq_data.extend(fetch_openmeteo_aq(lats[i:i+20], lons[i:i+20]))
@@ -401,16 +462,14 @@ def build_environmental_live(grid, target_date, today):
             et0  = el[0] if el else None
             prec = pl[0] if pl else None
 
-        # Water balance proxy: same formula as training
         wb    = (prec or 0) - (et0 or 0)
         env_v = float(np.clip((wb + 10) / 20.0, 0, 1))
 
-        # Blend with AQ score
         pm25 = aqi = None
         if i < len(aq_data) and aq_data[i]:
-            h = aq_data[i].get("hourly", {})
-            vp = [v for v in h.get("pm2_5",         []) if v is not None]
-            va = [v for v in h.get("european_aqi",   []) if v is not None]
+            h_ = aq_data[i].get("hourly", {})
+            vp = [v for v in h_.get("pm2_5",       []) if v is not None]
+            va = [v for v in h_.get("european_aqi", []) if v is not None]
             pm25 = float(np.mean(vp)) if vp else None
             aqi  = float(np.mean(va)) if va else None
         aq_score = max(0.0, 1.0 - (aqi if aqi is not None else 30) / 100.0)
@@ -420,11 +479,12 @@ def build_environmental_live(grid, target_date, today):
             "lat": lat, "lon": lon, "value": value,
             "raw": {
                 "Water balance (mm/day)": round(wb, 1),
-                "PM2.5 (μg/m³)":          round(pm25, 1) if pm25 is not None else "N/A",
-                "European AQI":            int(round(aqi)) if aqi is not None else "N/A",
+                "PM2.5 (μg/m³)":         round(pm25, 1) if pm25 is not None else "N/A",
+                "European AQI":           int(round(aqi)) if aqi is not None else "N/A",
+                "Note": "Add SH_CLIENT_ID/SECRET for real Sentinel-2 NDVI",
             },
         })
-    return pts
+    return pts, None   # no pre-rendered PNG
 
 
 def build_soil_live(grid):
@@ -533,25 +593,32 @@ def api_heatmap(code, layer_type):
         if not grid:
             abort(500)
 
+        png_override = None   # may be set by Sentinel Hub path
+
         if layer_type == "atmospheric":
             points  = build_atmospheric_live(grid, target_date, today)
             colorsc = "thermal"
             label   = "Temperature (°C)"
-            desc    = "Max daily temperature — ERA5 reanalysis (Open-Meteo)"
-            sources = ["Sentinel-3", "ERA5", "Open-Meteo"]
+            desc    = "Max daily temperature — ERA5 reanalysis via Open-Meteo"
+            sources = ["ERA5 (CDS)", "Open-Meteo"]
 
         elif layer_type == "environmental":
-            points  = build_environmental_live(grid, target_date, today)
+            points, png_override = build_environmental_live(grid, geojson, target_date, today)
             colorsc = "vegetation"
-            label   = "Environmental Health Index"
-            desc    = "Water balance proxy (ERA5 precip − ET₀) + CAMS air quality"
-            sources = ["ERA5-Land", "CAMS", "Open-Meteo AQ"]
+            if png_override is not None:
+                label   = "NDVI — Sentinel-2 (real)"
+                desc    = "Normalised Difference Vegetation Index from Sentinel-2 L2A, cloud-masked, ±15-day mosaic"
+                sources = ["Sentinel-2 L2A", "Sentinel Hub"]
+            else:
+                label   = "Environmental Health Index"
+                desc    = "ERA5 water balance (precip − ET₀) proxy + CAMS air quality. Add Sentinel Hub credentials for real NDVI."
+                sources = ["ERA5-Land", "CAMS", "Open-Meteo AQ"]
 
         else:  # soil
             points  = build_soil_live(grid)
             colorsc = "earth"
             label   = "Soil Quality Index"
-            desc    = "Composite from SoilGrids: pH, organic carbon, nitrogen (0–5 cm depth)"
+            desc    = "Composite from SoilGrids (ISRIC): pH, organic carbon, nitrogen — 0–5 cm depth"
             sources = ["SoilGrids (ISRIC)", "Sentinel-1"]
     else:
         # ML metadata
@@ -563,8 +630,8 @@ def api_heatmap(code, layer_type):
         colorsc, label, desc = layer_meta[layer_type]
         sources = ["ERA5 trend model", "SoilGrids baseline", "Open-Meteo (training data)"]
 
-    # ── Generate interpolated PNG ─────────────────────────────────────────────
-    png_bytes = generate_heatmap_png(points, geojson, colorsc)
+    # ── Generate heatmap PNG (or use Sentinel Hub raster directly) ───────────
+    png_bytes = png_override if png_override is not None else generate_heatmap_png(points, geojson, colorsc)
     image_b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode()
 
     geom = shape(geojson)

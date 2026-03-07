@@ -5,3 +5,14 @@ shapely
 scipy
 pillow
 matplotlib
+
+# Proper Copernicus data sources (configure credentials in .env)
+cdsapi        # ERA5 via Climate Data Store + CAMS via Atmosphere Data Store
+sentinelhub   # Sentinel-2 NDVI + Soil Water Index
+
+# Required to process CDS/ADS NetCDF downloads
+xarray
+netcdf4
+
+# Optional: load .env file automatically
+python-dotenv

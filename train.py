@@ -24,6 +24,8 @@ import numpy as np
 import requests
 from shapely.geometry import Point, shape
 
+import config
+
 # ─────────────────────────── Config ───────────────────────────────────────────
 MODELS_DIR    = "models"
 ERA5_START    = "2000-01-01"
@@ -133,7 +135,19 @@ ERA5_VARS = [
 
 
 def fetch_era5_batch(lats, lons):
-    """One API call returns daily ERA5 for all grid points 2000-2024."""
+    """
+    Fetch daily ERA5 for all grid points 2000-2024.
+
+    Uses the CDS API when credentials are configured (proper Copernicus source),
+    otherwise falls back to Open-Meteo (which serves the same ERA5 reanalysis
+    data through a faster, no-auth interface).
+    """
+    if config.has_cds():
+        return _fetch_era5_via_cds(lats, lons)
+    return _fetch_era5_via_openmeteo(lats, lons)
+
+
+def _fetch_era5_via_openmeteo(lats, lons):
     params = {
         "latitude":   [round(x, 4) for x in lats],
         "longitude":  [round(x, 4) for x in lons],
@@ -148,8 +162,75 @@ def fetch_era5_batch(lats, lons):
         data = r.json()
         return data if isinstance(data, list) else [data]
     except Exception as e:
-        print(f"    ERA5 fetch error: {e}")
+        print(f"    Open-Meteo ERA5 error: {e}")
     return [None] * len(lats)
+
+
+def _fetch_era5_via_cds(lats, lons):
+    """
+    Download ERA5 monthly means for each point via the official CDS API.
+    Returns a list of dicts matching the Open-Meteo format so the rest of
+    train_country() doesn't need to change.
+    """
+    from data.cds_client import fetch_era5_monthly_point
+
+    print(f"    Using CDS API (UID {config.CDS_UID}) for ERA5 data...")
+
+    # Build month list 2000-01 to 2024-12
+    months = [(y, m) for y in range(2000, 2025) for m in range(1, 13)]
+    cds_vars = [
+        "2m_temperature",
+        "total_precipitation",
+        "surface_solar_radiation_downwards",
+        "potential_evaporation",
+    ]
+
+    results = []
+    for lat, lon in zip(lats, lons):
+        # Accumulate monthly means into the daily-like dict format
+        monthly_temp  = {}
+        monthly_prec  = {}
+        monthly_ssrd  = {}
+        monthly_pev   = {}
+
+        for year, month in months:
+            try:
+                d = fetch_era5_monthly_point(
+                    lat, lon, year, month, cds_vars,
+                    uid=config.CDS_UID, key=config.CDS_API_KEY,
+                )
+                if d:
+                    key = f"{year}-{month:02d}"
+                    if "t2m"  in d: monthly_temp[key] = d["t2m"]  - 273.15   # K → °C
+                    if "tp"   in d: monthly_prec[key] = d["tp"]   * 1000      # m → mm
+                    if "ssrd" in d: monthly_ssrd[key] = d["ssrd"] / 3_600_000 # J/m² → MJ/m²
+                    if "pev"  in d: monthly_pev[key]  = abs(d["pev"]) * 1000  # m → mm
+            except Exception as e:
+                print(f"      CDS point ({lat},{lon}) {year}-{month:02d}: {e}")
+
+        # Package into format compatible with daily_to_monthly()
+        # We emit one fake "daily" entry per month so the aggregation step works
+        times, temp_vals, prec_vals, ssrd_vals, et0_vals = [], [], [], [], []
+        for year, month in months:
+            key = f"{year}-{month:02d}"
+            day_str = f"{year}-{month:02d}-15"   # mid-month representative day
+            times.append(day_str)
+            temp_vals.append(monthly_temp.get(key))
+            prec_vals.append(monthly_prec.get(key))
+            ssrd_vals.append(monthly_ssrd.get(key))
+            et0_vals.append(monthly_pev.get(key))
+
+        results.append({
+            "daily": {
+                "time":                        times,
+                "temperature_2m_max":          temp_vals,
+                "precipitation_sum":           prec_vals,
+                "shortwave_radiation_sum":     ssrd_vals,
+                "et0_fao_evapotranspiration":  et0_vals,
+            }
+        })
+
+    return results
 
 
 def daily_to_monthly(times_str, values):
