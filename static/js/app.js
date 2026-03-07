@@ -7,9 +7,13 @@ const state = {
   activeLayer: null,
   map: null,
   layerData: {},
-  overlays: {},      // { key: L.imageOverlay }
-  popupGroups: {},   // { key: L.layerGroup of invisible click markers }
+  overlays: {},         // { key: L.imageOverlay }
+  popupGroups: {},      // { key: L.layerGroup of invisible click markers }
   boundaryLayer: null,
+  landPriceOverlay: null,
+  landPriceGroup: null,
+  landPriceVisible: false,
+  landPriceData: null,
 };
 
 // ===== Flags =====
@@ -23,6 +27,7 @@ const COLOR_SCALES = {
   thermal:    [[0,'#2166ac'],[0.25,'#4393c3'],[0.50,'#fddbc7'],[0.75,'#d6604d'],[1,'#b2182b']],
   vegetation: [[0,'#d73027'],[0.35,'#fc8d59'],[0.50,'#ffffbf'],[0.70,'#91cf60'],[1,'#1a9850']],
   earth:      [[0,'#8c510a'],[0.25,'#bf812d'],[0.50,'#f6e8c3'],[0.75,'#80cdc1'],[1,'#01665e']],
+  price:      [[0,'#ffffdc'],[0.33,'#ffc832'],[0.67,'#c87814'],[1,'#783205']],
 };
 
 function legendCss(scaleName) {
@@ -183,6 +188,12 @@ const LAYER_META = {
 function initMap() {
   if (state.map) { state.map.remove(); state.map = null; }
 
+  // Reset land price state
+  state.landPriceOverlay = null;
+  state.landPriceGroup   = null;
+  state.landPriceVisible = false;
+  state.landPriceData    = null;
+
   state.map = L.map('map', { zoomControl: true });
 
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -206,6 +217,19 @@ function buildSidebar() {
     btn.addEventListener('click', () => switchLayer(key));
     list.appendChild(btn);
   });
+
+  // Reset land price button state
+  const lpBtn = document.getElementById('land-price-toggle');
+  lpBtn.classList.remove('active');
+  lpBtn.onclick = () => {
+    const slider = document.getElementById('timeline-slider');
+    const days   = parseInt(slider.value, 10);
+    const year   = offsetDate(days).getFullYear();
+    toggleLandPrice(year);
+  };
+
+  // Reset quadrant panel
+  document.getElementById('quadrant-section').classList.add('hidden');
 }
 
 function setLoading(msg) {
@@ -273,23 +297,125 @@ function renderLayer(key, data) {
   const overlay = L.imageOverlay(data.image, data.bounds, { opacity: 0.82, interactive: false });
   state.overlays[key] = overlay;
 
-  // 2) Invisible circle markers at each data point for click-popup info
+  // 2) Invisible circle markers at each data point — click updates sidebar quadrant panel
   const popupGrp = L.layerGroup();
   data.points.forEach(pt => {
     const marker = L.circleMarker([pt.lat, pt.lon], {
-      radius: 10, fillOpacity: 0, opacity: 0, interactive: true,
+      radius: 12, fillOpacity: 0, opacity: 0, interactive: true,
+    });
+    marker.on('click', () => {
+      // Only update quadrant if this is the active layer
+      if (key === state.activeLayer) updateQuadrantInfo(key, pt);
+    });
+    popupGrp.addLayer(marker);
+  });
+  state.popupGroups[key] = popupGrp;
+}
+
+function updateQuadrantInfo(key, pt) {
+  const section = document.getElementById('quadrant-section');
+  section.classList.remove('hidden');
+
+  const score = Math.max(1, Math.min(10, Math.round(pt.value * 9) + 1));
+  document.getElementById('quadrant-score-num').textContent = score;
+
+  // Colour the score circle based on value (red 1-3, amber 4-6, green 7-10)
+  const circle = document.getElementById('quadrant-score-circle');
+  circle.className = 'quadrant-score-circle ' +
+    (score >= 7 ? 'score-good' : score >= 4 ? 'score-mid' : 'score-bad');
+
+  const labels = {
+    atmospheric:   'Atmospheric score',
+    environmental: 'Environmental score',
+    soil:          'Soil quality score',
+  };
+  document.getElementById('quadrant-score-label').textContent = labels[key] || 'Score';
+
+  const paramsEl = document.getElementById('quadrant-params');
+  paramsEl.innerHTML = '';
+  if (pt.raw) {
+    const entries = Object.entries(pt.raw);
+    // Fold if > 4 params
+    const visible = entries.slice(0, 4);
+    const hidden  = entries.slice(4);
+    visible.forEach(([k, v]) => {
+      paramsEl.innerHTML +=
+        `<div class="quadrant-param"><span class="qp-key">${k}</span><span class="qp-val">${v}</span></div>`;
+    });
+    if (hidden.length) {
+      const details = document.createElement('details');
+      details.className = 'quadrant-more';
+      details.innerHTML = `<summary>${hidden.length} more…</summary>`;
+      hidden.forEach(([k, v]) => {
+        details.innerHTML +=
+          `<div class="quadrant-param"><span class="qp-key">${k}</span><span class="qp-val">${v}</span></div>`;
+      });
+      paramsEl.appendChild(details);
+    }
+  }
+}
+
+// ===== Land price overlay =====
+async function loadLandPriceLayer(year) {
+  setLoading('Loading land prices…');
+  try {
+    const resp = await fetch(`/api/land-prices/${state.country.code}?year=${year}`);
+    const data = await resp.json();
+    if (data.error) {
+      setLoading('');
+      document.getElementById('loading-text').textContent =
+        data.message || 'No land price data available';
+      document.getElementById('loading-bar').classList.remove('hidden');
+      setTimeout(() => document.getElementById('loading-bar').classList.add('hidden'), 5000);
+      return;
+    }
+    renderLandPriceLayer(data);
+    state.landPriceData = data;
+  } catch (e) {
+    console.error('Land price error', e);
+  }
+  setLoading('');
+}
+
+function renderLandPriceLayer(data) {
+  if (state.landPriceOverlay) { state.map.removeLayer(state.landPriceOverlay); }
+  if (state.landPriceGroup)   { state.map.removeLayer(state.landPriceGroup); }
+
+  state.landPriceOverlay = L.imageOverlay(data.image, data.bounds, { opacity: 0.75, interactive: false });
+  state.landPriceOverlay.addTo(state.map);
+
+  const grp = L.layerGroup();
+  data.points.forEach(pt => {
+    const marker = L.circleMarker([pt.lat, pt.lon], {
+      radius: 12, fillOpacity: 0, opacity: 0, interactive: true,
     });
     let html = `<div class="popup-title">${data.label}</div>`;
-    html += `<div class="popup-row"><span class="popup-key">Score</span><span class="popup-val">${(pt.value * 100).toFixed(0)}%</span></div>`;
     if (pt.raw) {
       Object.entries(pt.raw).forEach(([k, v]) => {
         html += `<div class="popup-row"><span class="popup-key">${k}</span><span class="popup-val">${v}</span></div>`;
       });
     }
     marker.bindPopup(html);
-    popupGrp.addLayer(marker);
+    grp.addLayer(marker);
   });
-  state.popupGroups[key] = popupGrp;
+  grp.addTo(state.map);
+  state.landPriceGroup = grp;
+
+  if (state.boundaryLayer) state.boundaryLayer.bringToFront();
+}
+
+function toggleLandPrice(year) {
+  const btn = document.getElementById('land-price-toggle');
+  if (state.landPriceVisible) {
+    if (state.landPriceOverlay) state.map.removeLayer(state.landPriceOverlay);
+    if (state.landPriceGroup)   state.map.removeLayer(state.landPriceGroup);
+    state.landPriceVisible = false;
+    btn.classList.remove('active');
+  } else {
+    state.landPriceVisible = true;
+    btn.classList.add('active');
+    loadLandPriceLayer(year);
+  }
 }
 
 function switchLayer(key) {
@@ -319,6 +445,8 @@ function updateSidebarInfo(key, data) {
   document.getElementById('legend-section').style.display = '';
   document.getElementById('legend-title').textContent     = data.label;
   document.getElementById('legend-gradient').style.background = legendCss(data.colorscale);
+  document.getElementById('legend-low').textContent  = data.legend_lo || 'Low';
+  document.getElementById('legend-high').textContent = data.legend_hi || 'High';
 
   const infoSection = document.getElementById('info-section');
   infoSection.style.display = '';
@@ -344,10 +472,18 @@ function initTimeline() {
     clearTimeout(timelineTimer);
     timelineTimer = setTimeout(async () => {
       const dateStr = days === 0 ? null : dateToISO(offsetDate(days));
+      const year    = offsetDate(days).getFullYear();
       for (const key of state.layers) {
         // SoilGrids has no time series — skip time changes for soil
         if (key === 'soil' && days !== 0) continue;
         await loadLayerData(key, dateStr);
+      }
+      // Reload land prices if overlay is active and year changed
+      if (state.landPriceVisible) {
+        const prevYear = state.landPriceData?.year;
+        if (String(year) !== String(prevYear)) {
+          await loadLandPriceLayer(year);
+        }
       }
       setLoading('');
       switchLayer(state.activeLayer);

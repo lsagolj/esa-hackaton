@@ -89,11 +89,22 @@ COLOR_SCALES = {
         (0.75, (128, 205, 193)),
         (1.00, (1,   102, 94 )),
     ],
+    "price": [
+        (0.00, (255, 255, 220)),
+        (0.33, (255, 200,  50)),
+        (0.67, (200, 120,  20)),
+        (1.00, (120,  50,   5)),
+    ],
 }
 
 _boundary_cache = {}
 _heatmap_cache  = {}
 _ml_cache       = {}    # { code: npz data }
+_eurostat_cache = {}    # { dataset_key: raw json }
+_nuts_centroid_cache = {}  # { geo_code: (lat, lon) or None }
+_land_price_cache = {}  # { "CODE_YEAR": result }
+
+EUROSTAT_API = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data"
 
 
 # ═══════════════════════════ ML helpers ═══════════════════════════════════════
@@ -241,6 +252,15 @@ def build_country_mask(geojson, grid_lon, grid_lat):
 
 
 def generate_heatmap_png(points, geojson, colorscale_name):
+    """
+    Returns (png_bytes, v_lo, v_hi) where v_lo/v_hi are the raw data values
+    that map to the colorscale endpoints after percentile stretching.
+
+    Percentile stretching (5th–95th) ensures the full colorscale is always
+    used regardless of absolute value range.  This is what makes regional
+    variation visible even when the absolute range is narrow (e.g. 5–12 °C
+    in a small country in winter).
+    """
     geom = shape(geojson)
     minlon, minlat, maxlon, maxlat = geom.bounds
     aspect = (maxlon - minlon) / max(maxlat - minlat, 0.001)
@@ -256,13 +276,27 @@ def generate_heatmap_png(points, geojson, colorscale_name):
     src_lats = np.array([p["lat"]   for p in points])
     src_vals = np.array([p["value"] for p in points], dtype=float)
 
-    gv = griddata((src_lons, src_lats), src_vals, (glon, glat), method="cubic")
+    # ── Percentile stretch ──────────────────────────────────────────────────
+    # Expand the actual data range to fill the full colorscale so that regional
+    # variation is always visible.  We use 5th/95th percentile to be robust
+    # against outlier points.
+    v_lo = float(np.nanpercentile(src_vals, 5))
+    v_hi = float(np.nanpercentile(src_vals, 95))
+    if v_hi - v_lo < 1e-6:          # all values identical — flat field
+        v_lo = max(0.0, v_lo - 0.1)
+        v_hi = min(1.0, v_hi + 0.1)
+    src_vals_stretched = np.clip((src_vals - v_lo) / (v_hi - v_lo), 0.0, 1.0)
+
+    # ── Interpolate on stretched values ─────────────────────────────────────
+    gv = griddata((src_lons, src_lats), src_vals_stretched, (glon, glat), method="cubic")
     nans = np.isnan(gv)
     if nans.any():
-        gv[nans] = griddata((src_lons, src_lats), src_vals, (glon[nans], glat[nans]), method="linear")
+        gv[nans] = griddata((src_lons, src_lats), src_vals_stretched,
+                            (glon[nans], glat[nans]), method="linear")
     nans = np.isnan(gv)
     if nans.any():
-        gv[nans] = griddata((src_lons, src_lats), src_vals, (glon[nans], glat[nans]), method="nearest")
+        gv[nans] = griddata((src_lons, src_lats), src_vals_stretched,
+                            (glon[nans], glat[nans]), method="nearest")
 
     gv   = np.clip(gaussian_filter(np.clip(gv, 0, 1), sigma=1.5), 0, 1)
     mask = build_country_mask(geojson, grid_lon, grid_lat)
@@ -272,7 +306,7 @@ def generate_heatmap_png(points, geojson, colorscale_name):
     buf  = io.BytesIO()
     img.save(buf, format="PNG")
     buf.seek(0)
-    return buf.getvalue()
+    return buf.getvalue(), v_lo, v_hi
 
 
 # ═══════════════════════════ Live data fetchers ═══════════════════════════════
@@ -508,6 +542,257 @@ def build_soil_live(grid):
     return pts
 
 
+def _legend_labels(layer_type, v_lo, v_hi, ml=False):
+    """
+    Convert the raw 0-1 percentile bounds back to human-readable strings
+    for the map legend, using the same normalisation formula as the builder.
+    """
+    if layer_type == "atmospheric":
+        # value = (temp_°C + 20) / 65  →  temp = value * 65 - 20
+        lo_c = round(v_lo * 65 - 20, 1)
+        hi_c = round(v_hi * 65 - 20, 1)
+        return f"{lo_c} °C", f"{hi_c} °C"
+
+    if layer_type == "environmental":
+        if ml:
+            # value = (water_balance + 10) / 20
+            lo_wb = round(v_lo * 20 - 10, 1)
+            hi_wb = round(v_hi * 20 - 10, 1)
+            return f"{lo_wb} mm/d", f"{hi_wb} mm/d"
+        # live: composite 0-1 index
+        return f"{v_lo:.2f}", f"{v_hi:.2f}"
+
+    if layer_type == "soil":
+        # already a 0-1 quality score
+        return f"{v_lo:.2f}", f"{v_hi:.2f}"
+
+    return "Low", "High"
+
+
+# ═══════════════════════════ Land prices (Eurostat) ═══════════════════════════
+
+def fetch_eurostat_apri_lprc():
+    """Fetch and memory-cache the Eurostat farmland purchase price dataset."""
+    key = "apri_lprc_SOLD"
+    if key in _eurostat_cache:
+        return _eurostat_cache[key]
+    url    = f"{EUROSTAT_API}/apri_lprc"
+    params = {"format": "JSON", "lang": "EN", "indic_ag": "SOLD_PURE_AGRI"}
+    try:
+        r = requests.get(url, params=params, timeout=40)
+        if r.status_code == 200:
+            data = r.json()
+            _eurostat_cache[key] = data
+            return data
+        print(f"Eurostat HTTP {r.status_code}")
+    except Exception as e:
+        print(f"Eurostat fetch error: {e}")
+    return None
+
+
+def parse_eurostat_land_prices(country_code, year):
+    """
+    Extract land price data for a country from the full apri_lprc dataset.
+    Returns ({geo_code: {label, eur_ha, eur_m2}}, actual_year_str).
+    """
+    data = fetch_eurostat_apri_lprc()
+    if not data:
+        return {}, str(year)
+    try:
+        dim_ids = data["id"]
+        sizes   = data["size"]
+        raw_values = data.get("value", {})
+        # Eurostat may return value as a sparse dict {"idx": val} or as a list
+        if isinstance(raw_values, list):
+            values = {str(i): v for i, v in enumerate(raw_values) if v is not None}
+        else:
+            values = {k: v for k, v in raw_values.items() if v is not None}
+
+        geo_cat   = data["dimension"]["geo"]["category"]
+        time_cat  = data["dimension"]["time"]["category"]
+        geo_index  = geo_cat["index"]
+        geo_labels = geo_cat.get("label", {})
+        time_index = time_cat["index"]
+
+        # Closest available year ≤ requested
+        avail = sorted(time_index.keys(), key=int)
+        yr    = str(year)
+        if yr not in time_index:
+            past = [y for y in avail if int(y) <= year]
+            yr   = past[-1] if past else avail[-1]
+        time_idx = time_index[yr]
+
+        # Compute strides (rightmost dimension varies fastest)
+        strides = {}
+        s = 1
+        for dim_id in reversed(dim_ids):
+            strides[dim_id] = s
+            s *= sizes[dim_ids.index(dim_id)]
+
+        # Optionally pick indic_ag index (might already be filtered to size-1)
+        indic_idx = 0
+        if "indic_ag" in data["dimension"]:
+            cat = data["dimension"]["indic_ag"]["category"]["index"]
+            indic_idx = cat.get("SOLD_PURE_AGRI", 0)
+
+        unit_idx = 0
+        if "unit" in data["dimension"]:
+            cat = data["dimension"]["unit"]["category"]["index"]
+            unit_idx = cat.get("EUR_HA", next(iter(cat.values()), 0))
+
+        result = {}
+        for geo_code, geo_idx in geo_index.items():
+            if not geo_code.upper().startswith(country_code.upper()):
+                continue
+            idx = (indic_idx * strides.get("indic_ag", 0)
+                   + unit_idx  * strides.get("unit",      0)
+                   + geo_idx   * strides.get("geo",       1)
+                   + time_idx  * strides.get("time",      1))
+            val = values.get(str(idx))
+            if val is not None:
+                eur_ha = float(val)
+                result[geo_code] = {
+                    "label":  geo_labels.get(geo_code, geo_code),
+                    "eur_ha": eur_ha,
+                    "eur_m2": round(eur_ha / 10000.0, 4),
+                }
+        return result, yr
+    except Exception as e:
+        print(f"Eurostat parse error: {e}")
+        return {}, str(year)
+
+
+def get_nuts_centroid(geo_code, geo_label, country_name):
+    """
+    Resolve a NUTS geo code to (lat, lon).
+    Country-level (2-char) → boundary centroid.
+    Sub-national → Nominatim lookup, cached.
+    """
+    if geo_code in _nuts_centroid_cache:
+        return _nuts_centroid_cache[geo_code]
+
+    if len(geo_code) == 2:
+        bnd = _boundary_cache.get(geo_code)
+        if bnd:
+            c = shape(bnd).centroid
+            _nuts_centroid_cache[geo_code] = (c.y, c.x)
+            return (c.y, c.x)
+
+    headers = {"User-Agent": "ESA-AgriAdvisor/1.0"}
+    params  = {"q": f"{geo_label}, {country_name}", "format": "json", "limit": 1}
+    try:
+        import time as _time
+        _time.sleep(0.5)   # Nominatim 1-req/s policy
+        r = requests.get("https://nominatim.openstreetmap.org/search",
+                         params=params, headers=headers, timeout=15)
+        hits = r.json()
+        if hits:
+            pt = (float(hits[0]["lat"]), float(hits[0]["lon"]))
+            _nuts_centroid_cache[geo_code] = pt
+            return pt
+    except Exception as e:
+        print(f"Nominatim NUTS error for {geo_code}: {e}")
+
+    _nuts_centroid_cache[geo_code] = None
+    return None
+
+
+@app.route("/api/land-prices/<code>")
+def api_land_prices(code):
+    """
+    Eurostat farmland purchase price heatmap.
+    Query params: ?year=YYYY  (defaults to current year; snaps to latest available)
+    """
+    try:
+        year = int(request.args.get("year", datetime.now().year))
+    except ValueError:
+        year = datetime.now().year
+
+    cache_key = f"{code}_{year}"
+    if cache_key in _land_price_cache:
+        return jsonify(_land_price_cache[cache_key])
+
+    name = get_country_name(code)
+    if not name:
+        abort(404)
+
+    if code not in _boundary_cache:
+        geojson = fetch_boundary(name, code)
+        if not geojson:
+            abort(500)
+        _boundary_cache[code] = geojson
+    geojson = _boundary_cache[code]
+
+    prices, actual_year = parse_eurostat_land_prices(code, year)
+    if not prices:
+        return jsonify({
+            "error":   "no_data",
+            "message": f"No Eurostat land price data for {name}. "
+                       "Dataset: apri_lprc (SOLD_PURE_AGRI)",
+        }), 404
+
+    # Resolve each NUTS region to a lat/lon centroid
+    points = []
+    for geo_code, info in prices.items():
+        centroid = get_nuts_centroid(geo_code, info["label"], name)
+        if centroid:
+            lat, lon = centroid
+            points.append({
+                "lat": lat, "lon": lon,
+                "value":  info["eur_ha"],
+                "eur_ha": info["eur_ha"],
+                "eur_m2": info["eur_m2"],
+                "raw": {
+                    "Region":       info["label"],
+                    "Price (€/ha)": f"{info['eur_ha']:,.0f}",
+                    "Price (€/m²)": f"{info['eur_m2']:.2f}",
+                    "Year":         actual_year,
+                },
+            })
+
+    if not points:
+        return jsonify({"error": "no_data", "message": f"Could not resolve regions for {name}"}), 404
+
+    # Percentile-stretch for colourscale
+    prices_arr = np.array([p["value"] for p in points])
+    p_lo = float(np.nanpercentile(prices_arr, 5))
+    p_hi = float(np.nanpercentile(prices_arr, 95))
+    if p_hi - p_lo < 1:
+        p_lo = max(0, p_lo * 0.9)
+        p_hi = p_hi * 1.1 + 1
+
+    norm_points = [
+        {
+            "lat":   p["lat"],
+            "lon":   p["lon"],
+            "value": float(np.clip((p["value"] - p_lo) / (p_hi - p_lo), 0, 1)),
+            "raw":   p["raw"],
+        }
+        for p in points
+    ]
+
+    png_bytes, _, _ = generate_heatmap_png(norm_points, geojson, "price")
+    image_b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode()
+
+    geom = shape(geojson)
+    minlon, minlat, maxlon, maxlat = geom.bounds
+
+    result = {
+        "image":       image_b64,
+        "bounds":      [[minlat, minlon], [maxlat, maxlon]],
+        "points":      norm_points,
+        "colorscale":  "price",
+        "label":       f"Land Price ({actual_year})",
+        "description": "Agricultural land purchase price — Eurostat apri_lprc (SOLD_PURE_AGRI)",
+        "sources":     ["Eurostat", "apri_lprc"],
+        "legend_lo":   f"€{p_lo:,.0f}/ha",
+        "legend_hi":   f"€{p_hi:,.0f}/ha",
+        "year":        actual_year,
+    }
+    _land_price_cache[cache_key] = result
+    return jsonify(result)
+
+
 # ═══════════════════════════ Flask routes ════════════════════════════════════
 
 @app.route("/")
@@ -577,11 +862,11 @@ def api_heatmap(code, layer_type):
     # ── Route: ML models for far-future dates (> 14 days ahead) ──────────────
     far_future = target_date and target_date > today + timedelta(days=14)
     use_ml     = False
+    png_override = None   # may be overwritten by Sentinel Hub path
 
     if far_future:
         points, use_ml = ml_points(code, layer_type, target_date)
         if not use_ml:
-            # Models not trained yet — inform the client clearly
             return jsonify({
                 "error":   "ml_not_trained",
                 "message": f"ML models not available for {code}. Run: python train.py --countries {code}",
@@ -592,8 +877,6 @@ def api_heatmap(code, layer_type):
         grid = generate_grid(geojson)
         if not grid:
             abort(500)
-
-        png_override = None   # may be set by Sentinel Hub path
 
         if layer_type == "atmospheric":
             points  = build_atmospheric_live(grid, target_date, today)
@@ -631,8 +914,15 @@ def api_heatmap(code, layer_type):
         sources = ["ERA5 trend model", "SoilGrids baseline", "Open-Meteo (training data)"]
 
     # ── Generate heatmap PNG (or use Sentinel Hub raster directly) ───────────
-    png_bytes = png_override if png_override is not None else generate_heatmap_png(points, geojson, colorsc)
+    if png_override is not None:
+        png_bytes = png_override
+        v_lo, v_hi = 0.0, 1.0
+    else:
+        png_bytes, v_lo, v_hi = generate_heatmap_png(points, geojson, colorsc)
     image_b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode()
+
+    # Convert raw 0-1 values back to human-readable units for the legend
+    legend_lo, legend_hi = _legend_labels(layer_type, v_lo, v_hi, use_ml)
 
     geom = shape(geojson)
     minlon, minlat, maxlon, maxlat = geom.bounds
@@ -646,6 +936,8 @@ def api_heatmap(code, layer_type):
         "description": desc,
         "sources":     sources,
         "ml_forecast": use_ml,
+        "legend_lo":   legend_lo,
+        "legend_hi":   legend_hi,
     }
     _heatmap_cache[cache_key] = result
     return jsonify(result)

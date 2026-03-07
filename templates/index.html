@@ -183,6 +183,26 @@
         <div id="info-sources" class="info-tags"></div>
         <div id="info-desc" class="info-desc"></div>
       </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">Overlays</div>
+        <button id="land-price-toggle" class="land-price-btn">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/><path d="M8 14h8"/></svg>
+          Land Prices
+        </button>
+      </div>
+
+      <div class="sidebar-section hidden" id="quadrant-section">
+        <div class="sidebar-label">Selected Quadrant</div>
+        <div class="quadrant-score-row">
+          <div class="quadrant-score-circle" id="quadrant-score-circle">
+            <span class="quadrant-score-num" id="quadrant-score-num">—</span>
+            <span class="quadrant-score-denom">/10</span>
+          </div>
+          <div class="quadrant-score-label" id="quadrant-score-label">Score</div>
+        </div>
+        <div id="quadrant-params" class="quadrant-params"></div>
+      </div>
     </div>
 
     <!-- Map -->

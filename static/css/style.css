@@ -526,6 +526,89 @@ html, body {
   flex-shrink: 0;
 }
 
+/* Land price toggle button */
+.land-price-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 12px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-m);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all var(--transition);
+  text-align: left;
+}
+.land-price-btn:hover { border-color: var(--border2); color: var(--text); }
+.land-price-btn.active {
+  border-color: #c87814;
+  color: #ffc832;
+  background: rgba(200, 120, 20, 0.08);
+}
+
+/* Quadrant score section */
+.quadrant-score-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.quadrant-score-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 3px solid var(--border2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 1px;
+  transition: border-color var(--transition);
+}
+.quadrant-score-circle.score-good { border-color: #2ed573; }
+.quadrant-score-circle.score-mid  { border-color: #ffa502; }
+.quadrant-score-circle.score-bad  { border-color: #ff4757; }
+.quadrant-score-num {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+}
+.quadrant-score-denom {
+  font-size: 11px;
+  color: var(--text-d);
+  align-self: flex-end;
+  margin-bottom: 3px;
+}
+.quadrant-score-label {
+  font-size: 12px;
+  color: var(--text-m);
+  line-height: 1.4;
+}
+.quadrant-params { display: flex; flex-direction: column; gap: 4px; }
+.quadrant-param {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+}
+.qp-key { color: var(--text-m); }
+.qp-val { font-weight: 500; text-align: right; }
+.quadrant-more summary {
+  font-size: 11px;
+  color: var(--text-d);
+  cursor: pointer;
+  padding: 4px 0;
+  list-style: none;
+}
+.quadrant-more summary::-webkit-details-marker { display: none; }
+.quadrant-more summary::before { content: '▸ '; }
+details[open] > summary::before { content: '▾ '; }
+
 /* Utility */
 .hidden { display: none !important; }
 
